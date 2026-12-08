@@ -26,10 +26,23 @@ const IDLE_STATUS: VisionStatus = {
   camera_id: 'cam-001',
 }
 
+interface Prediction {
+  state: string
+  reasons: string[]
+  inputs: Record<string, unknown>
+}
+
+const IDLE_PREDICTION: Prediction = {
+  state: 'unavailable',
+  reasons: ['No junction configured'],
+  inputs: {},
+}
+
 const API_BASE = import.meta.env.DEV ? 'http://localhost:8000' : ''
 
 export function LiveIntelligence() {
   const [status, setStatus] = useState<VisionStatus>(IDLE_STATUS)
+  const [prediction, setPrediction] = useState<Prediction>(IDLE_PREDICTION)
   const [source, setSource] = useState('')
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -50,6 +63,9 @@ export function LiveIntelligence() {
         const msg = JSON.parse(event.data)
         if (msg.type === 'vision' && msg.status) {
           setStatus(msg.status as VisionStatus)
+          if (msg.prediction) {
+            setPrediction(msg.prediction as Prediction)
+          }
         }
       } catch {
         // ignore malformed messages
@@ -147,6 +163,13 @@ export function LiveIntelligence() {
           <div><dt>Lost tracks</dt><dd>{status.lost_tracks}</dd></div>
           <div><dt>Frame fresh</dt><dd>{status.frame_fresh ? 'Yes' : 'No'}</dd></div>
         </dl>
+      </section>
+
+      <section className={`notice ${prediction.state === 'unavailable' ? 'notice-unavailable' : prediction.state === 'conflict' ? 'notice-conflict' : prediction.state === 'caution' ? 'notice-caution' : 'notice-monitor'}`} aria-label="Conflict prediction">
+        <strong>{prediction.state === 'conflict' ? 'CONFLICT' : prediction.state === 'caution' ? 'CAUTION' : prediction.state === 'unavailable' ? 'SYSTEM UNAVAILABLE' : 'MONITORING'}</strong>
+        <ul className="reasons">
+          {prediction.reasons.map((reason, i) => <li key={i}>{reason}</li>)}
+        </ul>
       </section>
     </>
   )

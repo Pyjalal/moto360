@@ -10,6 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 import cv2
+import numpy as np
 from fastapi import (
     FastAPI,
     HTTPException,
@@ -32,6 +33,7 @@ from calibration import (
     t_junction_preset,
     zone_to_metres,
 )
+from prediction import Predictor, TrackSnapshot, TransparentPredictor
 from vision import VisionPipeline, draw_tracks
 
 app = FastAPI(title="MOTO360 API")
@@ -245,10 +247,12 @@ async def websocket_endpoint(websocket: WebSocket):
         while True:
             status = session.status()
             observations = session.latest_observations()
+            prediction = _current_prediction()
             await websocket.send_json({
                 "type": "vision",
                 "status": status,
                 "observations": observations,
+                "prediction": prediction,
             })
             await websocket.receive_text()
     except WebSocketDisconnect:
@@ -345,3 +349,118 @@ def junction_load(junction_id: str, camera_id: str):
 @app.get("/junctions")
 def junction_list():
     return list_junctions()
+
+
+# Prediction engine
+
+
+predictor: Predictor = TransparentPredictor()
+
+
+class PredictionInput(BaseModel):
+    junction_id: str = Field(min_length=1)
+    camera_id: str = Field(min_length=1)
+
+
+def _observations_to_snapshots(
+    observations: list[dict[str, Any]],
+    calibration: CalibrationResult | None,
+) -> list[TrackSnapshot]:
+    """Convert raw pixel observations to metre-space track snapshots."""
+    if calibration is None:
+        return []
+    # Group observations by track_id, take the latest two for velocity.
+    by_track: dict[int, list[dict[str, Any]]] = {}
+    for obs in observations:
+        tid = obs.get("track_id")
+        if tid is None:
+            continue
+        by_track.setdefault(tid, []).append(obs)
+    snapshots: list[TrackSnapshot] = []
+    for tid, obs_list in by_track.items():
+        obs_list.sort(key=lambda o: o.get("observed_at", ""))
+        latest = obs_list[-1]
+        bbox = latest.get("bbox_px", [0, 0, 0, 0])
+        if len(bbox) < 4:
+            continue
+        center_px = ((bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2)
+        pos_metres = calibration.pixel_to_metres(center_px[0], center_px[1])
+        # Estimate velocity from the last two observations.
+        vx, vy = 0.0, 0.0
+        if len(obs_list) >= 2:
+            prev = obs_list[-2]
+            prev_bbox = prev.get("bbox_px", [0, 0, 0, 0])
+            if len(prev_bbox) >= 4:
+                prev_center = ((prev_bbox[0] + prev_bbox[2]) / 2, (prev_bbox[1] + prev_bbox[3]) / 2)
+                prev_metres = calibration.pixel_to_metres(prev_center[0], prev_center[1])
+        # Parse timestamps for velocity estimation.
+        try:
+            t1 = datetime.fromisoformat(prev.get("observed_at", "").replace("Z", "+00:00")).timestamp()
+            t2 = datetime.fromisoformat(latest.get("observed_at", "").replace("Z", "+00:00")).timestamp()
+            dt = t2 - t1
+            if dt > 0:
+                vx = (pos_metres[0] - prev_metres[0]) / dt
+                vy = (pos_metres[1] - prev_metres[1]) / dt
+        except (ValueError, OSError):
+            pass
+    observed_epoch = 0.0
+    try:
+        observed_epoch = datetime.fromisoformat(latest.get("observed_at", "").replace("Z", "+00:00")).timestamp()
+    except (ValueError, OSError):
+        observed_epoch = time.time()
+    snapshots.append(
+        TrackSnapshot(
+            track_id=tid,
+            cls=latest.get("class", "vehicle"),
+            position_metres=pos_metres,
+            velocity_metres_s=(vx, vy),
+            observed_at=observed_epoch,
+            confidence=float(latest.get("confidence", 0.0)),
+        )
+    )
+    return snapshots
+
+
+def _current_prediction() -> dict[str, Any]:
+    """Compute the current prediction decision from the live session."""
+    junctions = list_junctions()
+    if not junctions:
+        return {"state": "unavailable", "reasons": ["No junction configured"], "inputs": {}}
+    j = junctions[0]
+    junction = load_junction(j["junction_id"], j["camera_id"])
+    if junction is None or junction.get("calibration") is None:
+        return {"state": "unavailable", "reasons": ["Junction not calibrated"], "inputs": {}}
+    calib_data = junction["calibration"]
+    calib = CalibrationResult(
+        homography=np.array(calib_data["homography"]).reshape(3, 3),
+        reprojection_error=calib_data["reprojection_error"],
+    )
+    observations = session.latest_observations()
+    tracks = _observations_to_snapshots(observations, calib)
+    status = session.status()
+    decision = predictor.predict(tracks, junction, status.get("frame_fresh", False))
+    return decision.to_dict()
+
+
+@app.post("/prediction/evaluate")
+def prediction_evaluate(req: PredictionInput):
+    junction = load_junction(req.junction_id, req.camera_id)
+    if junction is None:
+        raise HTTPException(status_code=404, detail="Junction config not found")
+    if junction.get("calibration") is None:
+        raise HTTPException(status_code=400, detail="Junction has no calibration")
+    calib_data = junction["calibration"]
+    calib = CalibrationResult(
+        homography=np.array(calib_data["homography"]).reshape(3, 3),
+        reprojection_error=calib_data["reprojection_error"],
+    )
+    observations = session.latest_observations()
+    tracks = _observations_to_snapshots(observations, calib)
+    status = session.status()
+    decision = predictor.predict(tracks, junction, status.get("frame_fresh", False))
+    return decision.to_dict()
+
+
+@app.get("/prediction/status")
+def prediction_status():
+    return _current_prediction()
