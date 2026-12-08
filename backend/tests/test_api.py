@@ -3,11 +3,15 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+import calibration
 import main
 
 
 @pytest.fixture(autouse=True)
-def _reset_session():
+def _reset_session(tmp_path, monkeypatch):
+    db = tmp_path / "test.sqlite3"
+    monkeypatch.setattr(main, "DB_PATH", db)
+    monkeypatch.setattr(calibration, "DB_PATH", db)
     main.session.stop()
     yield
     main.session.stop()
@@ -22,8 +26,7 @@ def _make_test_video(path: str, frames: int = 5, width: int = 320, height: int =
     return path
 
 
-def test_health_and_websocket(tmp_path, monkeypatch):
-    monkeypatch.setattr(main, "DB_PATH", tmp_path / "events.sqlite3")
+def test_health_and_websocket():
     with TestClient(main.app) as client:
         assert client.get("/health").json() == {"status": "ok"}
         with client.websocket_connect("/ws") as ws:
@@ -32,8 +35,7 @@ def test_health_and_websocket(tmp_path, monkeypatch):
             assert msg["status"]["state"] == "unavailable"
 
 
-def test_events_persist_and_paginate(tmp_path, monkeypatch):
-    monkeypatch.setattr(main, "DB_PATH", tmp_path / "events.sqlite3")
+def test_events_persist_and_paginate():
     with TestClient(main.app) as client:
         first = client.post("/events", json={"event_type": "observation", "payload": {"value": 1}})
         second = client.post("/events", json={"event_type": "observation", "payload": {"value": 2}})
@@ -89,3 +91,94 @@ def test_vision_tracks_when_idle():
 def test_vision_start_rejects_empty_source():
     with TestClient(main.app) as client:
         assert client.post("/vision/start", json={"source": ""}).status_code == 422
+
+
+def test_calibrate_returns_homography_and_error():
+    with TestClient(main.app) as client:
+        resp = client.post("/junction/calibrate", json={
+            "points": [
+                {"pixel_u": 0, "pixel_v": 0, "metre_x": 0, "metre_y": 0},
+                {"pixel_u": 100, "pixel_v": 0, "metre_x": 10, "metre_y": 0},
+                {"pixel_u": 100, "pixel_v": 100, "metre_x": 10, "metre_y": 10},
+                {"pixel_u": 0, "pixel_v": 100, "metre_x": 0, "metre_y": 10},
+            ]
+        })
+        assert resp.status_code == 200
+        data = resp.json()
+        assert len(data["homography"]) == 9
+        assert data["reprojection_error"] < 0.01
+
+
+def test_calibrate_rejects_fewer_than_four_points():
+    with TestClient(main.app) as client:
+        resp = client.post("/junction/calibrate", json={
+            "points": [
+                {"pixel_u": 0, "pixel_v": 0, "metre_x": 0, "metre_y": 0},
+                {"pixel_u": 100, "pixel_v": 0, "metre_x": 10, "metre_y": 0},
+            ]
+        })
+        assert resp.status_code == 422
+
+
+def test_junction_preset():
+    with TestClient(main.app) as client:
+        resp = client.get("/junction/preset")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["junction_id"] == "MY-001"
+        assert data["camera_id"] == "CAM 01"
+        assert data["traffic_rule"] == "left-hand"
+        assert len(data["lanes"]) == 3
+        assert data["conflict_zone"] is not None
+
+
+def test_junction_save_and_load():
+    config = {
+        "junction_id": "TEST-001",
+        "camera_id": "CAM-T",
+        "traffic_rule": "left-hand",
+        "calibration": {
+            "points": [
+                {"pixel_u": 0, "pixel_v": 0, "metre_x": 0, "metre_y": 0},
+                {"pixel_u": 200, "pixel_v": 0, "metre_x": 20, "metre_y": 0},
+                {"pixel_u": 200, "pixel_v": 200, "metre_x": 20, "metre_y": 20},
+                {"pixel_u": 0, "pixel_v": 200, "metre_x": 0, "metre_y": 20},
+            ]
+        },
+        "lanes": [{"name": "lane-1", "polygon_px": [[10, 10], [100, 10], [100, 50], [10, 50]]}],
+        "approach_paths": [],
+        "turning_zone": {"name": "tz", "polygon_px": [[80, 80], [120, 80], [120, 120], [80, 120]]},
+        "conflict_zone": {"name": "cz", "polygon_px": [[90, 90], [110, 90], [110, 110], [90, 110]]},
+    }
+    with TestClient(main.app) as client:
+        save = client.post("/junction/save", json=config)
+        assert save.status_code == 200
+        saved = save.json()
+        assert saved["junction_id"] == "TEST-001"
+        assert saved["calibration"] is not None
+        assert len(saved["lanes"][0]["polygon_metres"]) == 4
+
+        load = client.get("/junction/TEST-001/CAM-T")
+        assert load.status_code == 200
+        assert load.json()["junction_id"] == "TEST-001"
+
+        not_found = client.get("/junction/NOPE/NOCAM")
+        assert not_found.status_code == 404
+
+
+def test_junction_list():
+    with TestClient(main.app) as client:
+        client.post("/junction/save", json={
+            "junction_id": "L-001", "camera_id": "C-1",
+            "lanes": [], "approach_paths": [],
+        })
+        client.post("/junction/save", json={
+            "junction_id": "L-002", "camera_id": "C-2",
+            "lanes": [], "approach_paths": [],
+        })
+        resp = client.get("/junctions")
+        assert resp.status_code == 200
+        items = resp.json()
+        ids = {(i["junction_id"], i["camera_id"]) for i in items}
+        assert ("L-001", "C-1") in ids
+        assert ("L-002", "C-2") in ids

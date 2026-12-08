@@ -20,6 +20,18 @@ from fastapi import (
 )
 from pydantic import BaseModel, Field
 
+from calibration import (
+    CalibrationPoint,
+    CalibrationResult,
+    JunctionConfig,
+    Zone,
+    compute_calibration,
+    list_junctions,
+    load_junction,
+    save_junction,
+    t_junction_preset,
+    zone_to_metres,
+)
 from vision import VisionPipeline, draw_tracks
 
 app = FastAPI(title="MOTO360 API")
@@ -67,9 +79,7 @@ def query_events(after: int = Query(default=0, ge=0), limit: int = Query(default
     return [serialize(row) for row in rows]
 
 
-# ---------------------------------------------------------------------------
 # Vision session management
-# ---------------------------------------------------------------------------
 
 
 class VisionSession:
@@ -243,3 +253,95 @@ async def websocket_endpoint(websocket: WebSocket):
             await websocket.receive_text()
     except WebSocketDisconnect:
         pass
+
+
+# Junction Studio (calibration and lane zones)
+
+
+class CalibPointInput(BaseModel):
+    pixel_u: float = Field(ge=0)
+    pixel_v: float = Field(ge=0)
+    metre_x: float
+    metre_y: float
+
+
+class CalibrateInput(BaseModel):
+    points: list[CalibPointInput] = Field(min_length=4)
+
+
+class ZoneInput(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    polygon_px: list[list[float]] = Field(min_length=3)
+
+
+class JunctionConfigInput(BaseModel):
+    junction_id: str = Field(min_length=1, max_length=50)
+    camera_id: str = Field(min_length=1, max_length=50)
+    traffic_rule: str = Field(default="left-hand")
+    calibration: CalibrateInput | None = None
+    lanes: list[ZoneInput] = Field(default_factory=list)
+    approach_paths: list[ZoneInput] = Field(default_factory=list)
+    turning_zone: ZoneInput | None = None
+    conflict_zone: ZoneInput | None = None
+
+
+@app.post("/junction/calibrate")
+def junction_calibrate(req: CalibrateInput):
+    points = [CalibrationPoint(pixel=(p.pixel_u, p.pixel_v), metres=(p.metre_x, p.metre_y)) for p in req.points]
+    result = compute_calibration(points)
+    return result.to_dict()
+
+
+@app.get("/junction/preset")
+def junction_preset(junction_id: str = "MY-001", camera_id: str = "CAM 01"):
+    return t_junction_preset(junction_id, camera_id)
+
+
+@app.post("/junction/save")
+def junction_save(req: JunctionConfigInput):
+    calib: CalibrationResult | None = None
+    if req.calibration:
+        pts = [CalibrationPoint(pixel=(p.pixel_u, p.pixel_v), metres=(p.metre_x, p.metre_y)) for p in req.calibration.points]
+        calib = compute_calibration(pts)
+    zones = [
+        Zone(name=z.name, polygon_px=[tuple(c) for c in z.polygon_px])
+        for z in req.lanes
+    ]
+    paths = [
+        Zone(name=z.name, polygon_px=[tuple(c) for c in z.polygon_px])
+        for z in req.approach_paths
+    ]
+    turning = Zone(name=req.turning_zone.name, polygon_px=[tuple(c) for c in req.turning_zone.polygon_px]) if req.turning_zone else None
+    conflict = Zone(name=req.conflict_zone.name, polygon_px=[tuple(c) for c in req.conflict_zone.polygon_px]) if req.conflict_zone else None
+    if calib:
+        for z in zones + paths:
+            zone_to_metres(z, calib)
+        if turning:
+            zone_to_metres(turning, calib)
+        if conflict:
+            zone_to_metres(conflict, calib)
+    config = JunctionConfig(
+        junction_id=req.junction_id,
+        camera_id=req.camera_id,
+        calibration=calib,
+        lanes=zones,
+        approach_paths=paths,
+        turning_zone=turning,
+        conflict_zone=conflict,
+        traffic_rule=req.traffic_rule,
+    )
+    save_junction(config)
+    return config.to_dict()
+
+
+@app.get("/junction/{junction_id}/{camera_id}")
+def junction_load(junction_id: str, camera_id: str):
+    config = load_junction(junction_id, camera_id)
+    if config is None:
+        raise HTTPException(status_code=404, detail="Junction config not found")
+    return config
+
+
+@app.get("/junctions")
+def junction_list():
+    return list_junctions()
