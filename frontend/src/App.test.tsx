@@ -1,14 +1,46 @@
 import { render, screen, cleanup } from '@testing-library/react'
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import { App } from './App'
 
 afterEach(cleanup)
-test('each workspace route identifies unavailable functionality', () => {
-  for (const [path, name] of [['/', 'Live Intelligence'], ['/sites', 'Sites'], ['/safety-lab', 'Safety Lab'], ['/insights', 'Insights'], ['/connectivity', 'Connectivity']]) {
+
+// Stub WebSocket so the LiveIntelligence component doesn't try to connect in jsdom.
+class MockWebSocket {
+  static instances: MockWebSocket[] = []
+  readyState = 0
+  onmessage: ((event: { data: string }) => void) | null = null
+  onerror: (() => void) | null = null
+  send() {}
+  close() {}
+  constructor() {
+    MockWebSocket.instances.push(this)
+  }
+}
+
+vi.stubGlobal('WebSocket', MockWebSocket)
+
+test('each non-live workspace route shows unavailable state', () => {
+  for (const [path, name] of [['/sites', 'Sites'], ['/safety-lab', 'Safety Lab'], ['/insights', 'Insights'], ['/connectivity', 'Connectivity']] as const) {
     window.history.pushState({}, '', path)
     const view = render(<App />)
     expect(screen.getByRole('heading', { name })).toBeTruthy()
     expect(screen.getByText('SYSTEM UNAVAILABLE')).toBeTruthy()
     view.unmount()
   }
+})
+
+test('live intelligence route shows the vision controls and initial unavailable state', () => {
+  window.history.pushState({}, '', '/')
+  const view = render(<App />)
+  expect(screen.getByRole('heading', { name: 'Live Intelligence' })).toBeTruthy()
+  expect(screen.getByText('SYSTEM UNAVAILABLE')).toBeTruthy()
+  expect(screen.getByLabelText('Video source (MP4 path or RTSP URL)')).toBeTruthy()
+  view.unmount()
+})
+
+test('live intelligence route shows page not found for unknown paths', () => {
+  window.history.pushState({}, '', '/unknown')
+  const view = render(<App />)
+  expect(screen.getByRole('heading', { name: 'Page not found' })).toBeTruthy()
+  view.unmount()
 })

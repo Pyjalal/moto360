@@ -1,3 +1,5 @@
+import { LiveIntelligence } from './LiveIntelligence'
+
 const workspaces = [
   { path: '/', name: 'Live Intelligence', description: 'Monitor camera observations and conflict decisions.' },
   { path: '/sites', name: 'Sites', description: 'Prepare camera coverage and junction calibration.' },
@@ -12,7 +14,9 @@ export function App() {
     <header><a className="brand" href="/">MOTO360 <span>Junction safety</span></a></header>
     <nav aria-label="Workspaces">{workspaces.map((item) => <a key={item.path} href={item.path} aria-current={workspace?.path === item.path ? 'page' : undefined}>{item.name}</a>)}</nav>
     <main>
-      {workspace ? <><p className="eyebrow">Workspace</p><h1>{workspace.name}</h1><p>{workspace.description}</p><section className="notice" aria-label="System status"><strong>SYSTEM UNAVAILABLE</strong><p>This workspace is not implemented yet. No camera monitoring or warnings are active.</p></section></> : <><h1>Page not found</h1><p>Choose a workspace from the navigation.</p></>}
+      {workspace ? (
+        workspace.path === '/' ? <LiveIntelligence /> : <><p className="eyebrow">Workspace</p><h1>{workspace.name}</h1><p>{workspace.description}</p><section className="notice" aria-label="System status"><strong>SYSTEM UNAVAILABLE</strong><p>This workspace is not implemented yet. No camera monitoring or warnings are active.</p></section></>
+      ) : <><h1>Page not found</h1><p>Choose a workspace from the navigation.</p></>}
     </main>
   </div>
 }
