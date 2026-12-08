@@ -33,6 +33,18 @@ from calibration import (
     t_junction_preset,
     zone_to_metres,
 )
+from incident import (
+    CLASSIFICATIONS as INCIDENT_CLASSIFICATIONS,
+)
+from incident import (
+    assign_owner,
+    classify_incident,
+    close_incident,
+    create_incident,
+    get_incident,
+    list_incidents,
+    record_action,
+)
 from prediction import Predictor, TrackSnapshot, TransparentPredictor
 from vision import VisionPipeline, draw_tracks
 from warning import (
@@ -534,3 +546,100 @@ def warning_ack(req: WarningAckInput):
 @app.get("/warning/acks")
 def warning_acks(event_id: str | None = Query(default=None)):
     return list_acks(event_id)
+
+
+# Incident management (M01 Operator workflow)
+
+
+class IncidentCreateInput(BaseModel):
+    junction_id: str = Field(min_length=1, max_length=50)
+    camera_id: str = Field(min_length=1, max_length=50)
+    risk_level: str = Field(description="'caution' or 'conflict'")
+    warning_event_id: str | None = None
+    ack_status: str = Field(default="pending")
+    snapshot: dict[str, Any] | None = None
+
+
+class ClassifyInput(BaseModel):
+    classification: str = Field(description="actual-incident, near-miss, false-alert, uncertain")
+    actor: str | None = None
+
+
+class AssignInput(BaseModel):
+    owner: str = Field(min_length=1, max_length=100)
+    actor: str | None = None
+
+
+class ActionInput(BaseModel):
+    action: str = Field(min_length=1, max_length=500)
+    actor: str | None = None
+
+
+class CloseInput(BaseModel):
+    outcome: str = Field(min_length=1, max_length=500)
+    actor: str | None = None
+
+
+@app.post("/incidents", status_code=201)
+def incident_create(req: IncidentCreateInput):
+    if req.risk_level not in ("caution", "conflict"):
+        raise HTTPException(status_code=422, detail="risk_level must be 'caution' or 'conflict'")
+    try:
+        incident = create_incident(
+            junction_id=req.junction_id,
+            camera_id=req.camera_id,
+            risk_level=req.risk_level,
+            warning_event_id=req.warning_event_id,
+            ack_status=req.ack_status,
+            snapshot=req.snapshot,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return incident
+
+
+@app.get("/incidents")
+def incident_list(state: str | None = Query(default=None)):
+    return list_incidents(state)
+
+
+@app.get("/incidents/{incident_id}")
+def incident_detail(incident_id: str):
+    incident = get_incident(incident_id)
+    if incident is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    return incident
+
+
+@app.post("/incidents/{incident_id}/classify")
+def incident_classify(incident_id: str, req: ClassifyInput):
+    if req.classification not in INCIDENT_CLASSIFICATIONS:
+        raise HTTPException(status_code=422, detail=f"classification must be one of {INCIDENT_CLASSIFICATIONS}")
+    try:
+        return classify_incident(incident_id, req.classification, req.actor)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/incidents/{incident_id}/assign")
+def incident_assign(incident_id: str, req: AssignInput):
+    try:
+        return assign_owner(incident_id, req.owner, req.actor)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/incidents/{incident_id}/action")
+def incident_action(incident_id: str, req: ActionInput):
+    try:
+        return record_action(incident_id, req.action, req.actor)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/incidents/{incident_id}/close")
+def incident_close(incident_id: str, req: CloseInput):
+    try:
+        return close_incident(incident_id, req.outcome, req.actor)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc

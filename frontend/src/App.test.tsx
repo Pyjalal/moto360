@@ -36,6 +36,13 @@ test('roadside display route renders full-screen display', () => {
   view.unmount()
 })
 
+test('incidents route renders operator workflow', () => {
+  window.history.pushState({}, '', '/incidents')
+  const view = render(<App />)
+  expect(screen.getByRole('heading', { name: 'Operator Workflow' })).toBeTruthy()
+  view.unmount()
+})
+
 test('live intelligence route shows the vision controls and initial unavailable state', () => {
   window.history.pushState({}, '', '/')
   const view = render(<App />)

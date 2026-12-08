@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import calibration
+import incident
 import main
 import warning
 
@@ -14,6 +15,7 @@ def _reset_session(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DB_PATH", db)
     monkeypatch.setattr(calibration, "DB_PATH", db)
     monkeypatch.setattr(warning, "DB_PATH", db)
+    monkeypatch.setattr(incident, "DB_PATH", db)
     main.session.stop()
     yield
     main.session.stop()
@@ -314,3 +316,143 @@ def test_warning_in_websocket():
             assert "warning" in msg
             assert msg["warning"] is not None
             assert msg["warning"]["state"] == "caution"
+
+
+# Incident management tests (M01 Operator workflow)
+
+
+def _create_test_incident(client, risk_level="conflict"):
+    resp = client.post("/incidents", json={
+        "junction_id": "MY-001",
+        "camera_id": "CAM 01",
+        "risk_level": risk_level,
+        "snapshot": {"tracks": [], "reasons": ["path overlap"]},
+    })
+    assert resp.status_code == 201
+    return resp.json()
+
+
+def test_incident_create_and_list():
+    with TestClient(main.app) as client:
+        inc = _create_test_incident(client)
+        assert inc["incident_id"]
+        assert inc["state"] == "open"
+        assert inc["risk_level"] == "conflict"
+        assert inc["junction_id"] == "MY-001"
+        assert inc["ack_status"] == "pending"
+        assert inc["snapshot"]["reasons"] == ["path overlap"]
+
+        inc2 = _create_test_incident(client, risk_level="caution")
+        assert inc2["risk_level"] == "caution"
+
+        # List all incidents.
+        all_inc = client.get("/incidents")
+        assert all_inc.status_code == 200
+        assert len(all_inc.json()) == 2
+
+        # List only open incidents.
+        open_inc = client.get("/incidents", params={"state": "open"})
+        assert len(open_inc.json()) == 2
+
+
+def test_incident_detail_includes_audit_trail():
+    with TestClient(main.app) as client:
+        inc = _create_test_incident(client)
+        detail = client.get(f"/incidents/{inc['incident_id']}")
+        assert detail.status_code == 200
+        data = detail.json()
+        assert data["incident_id"] == inc["incident_id"]
+        assert len(data["audit_trail"]) >= 1
+        assert data["audit_trail"][0]["event_type"] == "created"
+
+
+def test_incident_classify():
+    with TestClient(main.app) as client:
+        inc = _create_test_incident(client)
+        resp = client.post(f"/incidents/{inc['incident_id']}/classify", json={
+            "classification": "near-miss",
+            "actor": "operator-1",
+        })
+        assert resp.status_code == 200
+        assert resp.json()["classification"] == "near-miss"
+
+        # Verify audit trail.
+        detail = client.get(f"/incidents/{inc['incident_id']}").json()
+        events = [e for e in detail["audit_trail"] if e["event_type"] == "classified"]
+        assert len(events) == 1
+        assert events[0]["detail"] == "near-miss"
+        assert events[0]["actor"] == "operator-1"
+
+
+def test_incident_classify_rejects_invalid():
+    with TestClient(main.app) as client:
+        inc = _create_test_incident(client)
+        resp = client.post(f"/incidents/{inc['incident_id']}/classify", json={
+            "classification": "definitely-bad",
+        })
+        assert resp.status_code == 422
+
+
+def test_incident_assign():
+    with TestClient(main.app) as client:
+        inc = _create_test_incident(client)
+        resp = client.post(f"/incidents/{inc['incident_id']}/assign", json={
+            "owner": "responder-1",
+            "actor": "dispatcher",
+        })
+        assert resp.status_code == 200
+        assert resp.json()["owner"] == "responder-1"
+
+
+def test_incident_action():
+    with TestClient(main.app) as client:
+        inc = _create_test_incident(client)
+        resp = client.post(f"/incidents/{inc['incident_id']}/action", json={
+            "action": "Reviewed footage, motorcycle braked safely.",
+            "actor": "operator-1",
+        })
+        assert resp.status_code == 200
+        detail = client.get(f"/incidents/{inc['incident_id']}").json()
+        actions = [e for e in detail["audit_trail"] if e["event_type"] == "action"]
+        assert len(actions) == 1
+        assert "braked" in actions[0]["detail"]
+
+
+def test_incident_close():
+    with TestClient(main.app) as client:
+        inc = _create_test_incident(client)
+        # Full workflow: classify → assign → action → close
+        client.post(f"/incidents/{inc['incident_id']}/classify", json={"classification": "near-miss"})
+        client.post(f"/incidents/{inc['incident_id']}/assign", json={"owner": "resp-1"})
+        client.post(f"/incidents/{inc['incident_id']}/action", json={"action": "No intervention needed."})
+        close = client.post(f"/incidents/{inc['incident_id']}/close", json={
+            "outcome": "Near miss resolved. No injuries.",
+            "actor": "operator-1",
+        })
+        assert close.status_code == 200
+        assert close.json()["state"] == "closed"
+        assert "Near miss" in close.json()["outcome"]
+
+        # Closed incidents appear in state filter.
+        closed_list = client.get("/incidents", params={"state": "closed"}).json()
+        assert len(closed_list) == 1
+        open_list = client.get("/incidents", params={"state": "open"}).json()
+        assert len(open_list) == 0
+
+
+def test_incident_404():
+    with TestClient(main.app) as client:
+        assert client.get("/incidents/no-such-id").status_code == 404
+        assert client.post("/incidents/no-such-id/classify", json={"classification": "near-miss"}).status_code == 404
+        assert client.post("/incidents/no-such-id/assign", json={"owner": "x"}).status_code == 404
+        assert client.post("/incidents/no-such-id/close", json={"outcome": "x"}).status_code == 404
+
+
+def test_incident_create_rejects_invalid_risk():
+    with TestClient(main.app) as client:
+        resp = client.post("/incidents", json={
+            "junction_id": "MY-001",
+            "camera_id": "CAM 01",
+            "risk_level": "monitor",
+        })
+        assert resp.status_code == 422
