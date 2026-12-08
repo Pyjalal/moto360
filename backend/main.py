@@ -33,6 +33,11 @@ from calibration import (
     t_junction_preset,
     zone_to_metres,
 )
+from connectivity import (
+    get_connectivity_status,
+    list_measurements,
+    measure_delivery,
+)
 from incident import (
     CLASSIFICATIONS as INCIDENT_CLASSIFICATIONS,
 )
@@ -665,3 +670,43 @@ def sim_run(req: SimulationRunInput):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return result.to_dict()
+
+
+# Connectivity and latency measurement (M07 5G Control Centre)
+
+
+class MeasureDeliveryInput(BaseModel):
+    event_id: str = Field(min_length=1)
+    trigger_at: str = Field(min_length=1)
+    delivery_at: str = Field(min_length=1)
+    expires_at: str | None = None
+    render_ack_at: str | None = None
+    mode: str = Field(default="local", description="'local' or 'relay'")
+
+
+@app.get("/connectivity/status")
+def connectivity_status():
+    return get_connectivity_status()
+
+
+@app.get("/connectivity/measurements")
+def connectivity_measurements(limit: int = Query(default=100, ge=1, le=500)):
+    return list_measurements(limit)
+
+
+@app.post("/connectivity/measure", status_code=201)
+def connectivity_measure(req: MeasureDeliveryInput):
+    if req.mode not in ("local", "relay"):
+        raise HTTPException(status_code=422, detail="mode must be 'local' or 'relay'")
+    try:
+        result = measure_delivery(
+            event_id=req.event_id,
+            trigger_at=req.trigger_at,
+            delivery_at=req.delivery_at,
+            expires_at=req.expires_at,
+            render_ack_at=req.render_ack_at,
+            mode=req.mode,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return result

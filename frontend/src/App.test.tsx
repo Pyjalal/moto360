@@ -20,13 +20,20 @@ class MockWebSocket {
 vi.stubGlobal('WebSocket', MockWebSocket)
 
 test('each non-live workspace route shows unavailable state', () => {
-  for (const [path, name] of [['/safety-lab', 'Safety Lab'], ['/insights', 'Insights'], ['/connectivity', 'Connectivity']] as const) {
+  for (const [path, name] of [['/safety-lab', 'Safety Lab'], ['/insights', 'Insights']] as const) {
     window.history.pushState({}, '', path)
     const view = render(<App />)
     expect(screen.getByRole('heading', { name })).toBeTruthy()
     expect(screen.getByText('SYSTEM UNAVAILABLE')).toBeTruthy()
     view.unmount()
   }
+})
+
+test('connectivity route renders the connectivity dashboard', () => {
+  window.history.pushState({}, '', '/connectivity')
+  const view = render(<App />)
+  expect(screen.getByRole('heading', { name: 'Connectivity' })).toBeTruthy()
+  view.unmount()
 })
 
 test('roadside display route renders full-screen display', () => {
