@@ -393,19 +393,18 @@ def _observations_to_snapshots(
             if len(prev_bbox) >= 4:
                 prev_center = ((prev_bbox[0] + prev_bbox[2]) / 2, (prev_bbox[1] + prev_bbox[3]) / 2)
                 prev_metres = calibration.pixel_to_metres(prev_center[0], prev_center[1])
-        # Parse timestamps for velocity estimation.
-        try:
-            t1 = datetime.fromisoformat(prev.get("observed_at", "").replace("Z", "+00:00")).timestamp()
-            t2 = datetime.fromisoformat(latest.get("observed_at", "").replace("Z", "+00:00")).timestamp()
-            dt = t2 - t1
-            if dt > 0:
-                vx = (pos_metres[0] - prev_metres[0]) / dt
-                vy = (pos_metres[1] - prev_metres[1]) / dt
-        except (ValueError, OSError):
-            pass
+                try:
+                    t1 = datetime.fromisoformat(prev.get("observed_at", "")).timestamp()
+                    t2 = datetime.fromisoformat(latest.get("observed_at", "")).timestamp()
+                    dt = t2 - t1
+                    if dt > 0:
+                        vx = (pos_metres[0] - prev_metres[0]) / dt
+                        vy = (pos_metres[1] - prev_metres[1]) / dt
+                except (ValueError, OSError):
+                    pass
     observed_epoch = 0.0
     try:
-        observed_epoch = datetime.fromisoformat(latest.get("observed_at", "").replace("Z", "+00:00")).timestamp()
+        observed_epoch = datetime.fromisoformat(latest.get("observed_at", "")).timestamp()
     except (ValueError, OSError):
         observed_epoch = time.time()
     snapshots.append(
