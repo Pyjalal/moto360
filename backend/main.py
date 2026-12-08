@@ -35,6 +35,12 @@ from calibration import (
 )
 from prediction import Predictor, TrackSnapshot, TransparentPredictor
 from vision import VisionPipeline, draw_tracks
+from warning import (
+    acknowledge,
+    current_warning,
+    deliver_warning,
+    list_acks,
+)
 
 app = FastAPI(title="MOTO360 API")
 DB_PATH = Path(os.environ.get("MOTO360_DB", "moto360.sqlite3"))
@@ -248,11 +254,13 @@ async def websocket_endpoint(websocket: WebSocket):
             status = session.status()
             observations = session.latest_observations()
             prediction = _current_prediction()
+            warning = current_warning()
             await websocket.send_json({
                 "type": "vision",
                 "status": status,
                 "observations": observations,
                 "prediction": prediction,
+                "warning": warning,
             })
             await websocket.receive_text()
     except WebSocketDisconnect:
@@ -438,7 +446,20 @@ def _current_prediction() -> dict[str, Any]:
     tracks = _observations_to_snapshots(observations, calib)
     status = session.status()
     decision = predictor.predict(tracks, junction, status.get("frame_fresh", False))
-    return decision.to_dict()
+    result = decision.to_dict()
+    # Product rule 4: immediate caution never waits for operator action.
+    # Auto-deliver a warning when the decision is caution or conflict.
+    if result["state"] in ("caution", "conflict"):
+        try:
+            deliver_warning(
+                junction_id=j["junction_id"],
+                camera_id=j["camera_id"],
+                state=result["state"],
+                reasons=result["reasons"],
+            )
+        except (ValueError, OSError):
+            pass
+    return result
 
 
 @app.post("/prediction/evaluate")
@@ -463,3 +484,53 @@ def prediction_evaluate(req: PredictionInput):
 @app.get("/prediction/status")
 def prediction_status():
     return _current_prediction()
+
+
+# Warning delivery (M08 Smart Roadside Display)
+
+
+class WarningDeliverInput(BaseModel):
+    junction_id: str = Field(min_length=1, max_length=50)
+    camera_id: str = Field(min_length=1, max_length=50)
+    state: str = Field(description="'caution' or 'conflict'")
+    reasons: list[str] = Field(min_length=1)
+    ttl_seconds: float = Field(default=10.0, gt=0, le=300)
+
+
+class WarningAckInput(BaseModel):
+    event_id: str = Field(min_length=1)
+    rendered_at: str = Field(min_length=1)
+
+
+@app.post("/warning/deliver", status_code=201)
+def warning_deliver(req: WarningDeliverInput):
+    if req.state not in ("caution", "conflict"):
+        raise HTTPException(status_code=422, detail="state must be 'caution' or 'conflict'")
+    try:
+        warning = deliver_warning(
+            junction_id=req.junction_id,
+            camera_id=req.camera_id,
+            state=req.state,
+            reasons=req.reasons,
+            ttl_seconds=req.ttl_seconds,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return warning
+
+
+@app.get("/warning/current")
+def warning_current():
+    """Return the latest non-expired warning, or null (blank display)."""
+    return current_warning()
+
+
+@app.post("/warning/ack", status_code=201)
+def warning_ack(req: WarningAckInput):
+    ack = acknowledge(req.event_id, req.rendered_at)
+    return ack
+
+
+@app.get("/warning/acks")
+def warning_acks(event_id: str | None = Query(default=None)):
+    return list_acks(event_id)

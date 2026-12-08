@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 import calibration
 import main
+import warning
 
 
 @pytest.fixture(autouse=True)
@@ -12,6 +13,7 @@ def _reset_session(tmp_path, monkeypatch):
     db = tmp_path / "test.sqlite3"
     monkeypatch.setattr(main, "DB_PATH", db)
     monkeypatch.setattr(calibration, "DB_PATH", db)
+    monkeypatch.setattr(warning, "DB_PATH", db)
     main.session.stop()
     yield
     main.session.stop()
@@ -182,3 +184,133 @@ def test_junction_list():
         ids = {(i["junction_id"], i["camera_id"]) for i in items}
         assert ("L-001", "C-1") in ids
         assert ("L-002", "C-2") in ids
+
+
+# Warning endpoint tests (M08 Smart Roadside Display)
+
+
+def test_warning_deliver_and_current():
+    with TestClient(main.app) as client:
+        resp = client.post("/warning/deliver", json={
+            "junction_id": "MY-001",
+            "camera_id": "CAM 01",
+            "state": "caution",
+            "reasons": ["Motorcycle approaching turning zone"],
+            "ttl_seconds": 10,
+        })
+        assert resp.status_code == 201
+        warning = resp.json()
+        assert warning["event_id"]
+        assert warning["sequence"] > 0
+        assert warning["state"] == "caution"
+        assert warning["junction_id"] == "MY-001"
+        assert "Motorcycle" in warning["reasons"][0]
+        assert warning["expires_at"] > warning["created_at"]
+
+        # GET /warning/current returns the non-expired warning.
+        current = client.get("/warning/current")
+        assert current.status_code == 200
+        assert current.json()["event_id"] == warning["event_id"]
+
+
+def test_warning_current_returns_null_when_empty():
+    with TestClient(main.app) as client:
+        resp = client.get("/warning/current")
+        assert resp.status_code == 200
+        assert resp.json() is None
+
+
+def test_warning_deliver_rejects_invalid_state():
+    with TestClient(main.app) as client:
+        resp = client.post("/warning/deliver", json={
+            "junction_id": "MY-001",
+            "camera_id": "CAM 01",
+            "state": "monitor",
+            "reasons": ["test"],
+        })
+        assert resp.status_code == 422
+
+
+def test_warning_deliver_rejects_empty_reasons():
+    with TestClient(main.app) as client:
+        resp = client.post("/warning/deliver", json={
+            "junction_id": "MY-001",
+            "camera_id": "CAM 01",
+            "state": "caution",
+            "reasons": [],
+        })
+        assert resp.status_code == 422
+
+
+def test_warning_same_amber_for_caution_and_conflict():
+    """Both caution and conflict states are valid warnings (same amber display)."""
+    with TestClient(main.app) as client:
+        c = client.post("/warning/deliver", json={
+            "junction_id": "MY-001", "camera_id": "CAM 01",
+            "state": "caution", "reasons": ["approaching"],
+        })
+        assert c.status_code == 201
+        assert c.json()["state"] == "caution"
+
+        f = client.post("/warning/deliver", json={
+            "junction_id": "MY-001", "camera_id": "CAM 01",
+            "state": "conflict", "reasons": ["overlap"],
+        })
+        assert f.status_code == 201
+        assert f.json()["state"] == "conflict"
+
+        # Current warning is the latest one (conflict).
+        current = client.get("/warning/current").json()
+        assert current["state"] == "conflict"
+
+
+def test_warning_ack():
+    with TestClient(main.app) as client:
+        deliver = client.post("/warning/deliver", json={
+            "junction_id": "MY-001", "camera_id": "CAM 01",
+            "state": "conflict", "reasons": ["path overlap"],
+        })
+        event_id = deliver.json()["event_id"]
+
+        ack = client.post("/warning/ack", json={
+            "event_id": event_id,
+            "rendered_at": deliver.json()["created_at"],
+        })
+        assert ack.status_code == 201
+        assert ack.json()["event_id"] == event_id
+        assert ack.json()["rendered_at"] == deliver.json()["created_at"]
+
+        acks = client.get("/warning/acks", params={"event_id": event_id})
+        assert acks.status_code == 200
+        assert len(acks.json()) == 1
+        assert acks.json()[0]["event_id"] == event_id
+
+
+def test_warning_expiry():
+    """Expired warnings are not returned by /warning/current."""
+    with TestClient(main.app) as client:
+        deliver = client.post("/warning/deliver", json={
+            "junction_id": "MY-001", "camera_id": "CAM 01",
+            "state": "caution", "reasons": ["test"],
+            "ttl_seconds": 0.1,
+        })
+        assert deliver.status_code == 201
+        assert client.get("/warning/current").json() is not None
+
+        import time as _time
+        _time.sleep(0.2)
+        assert client.get("/warning/current").json() is None
+
+
+def test_warning_in_websocket():
+    """WebSocket messages include the warning field."""
+    with TestClient(main.app) as client:
+        client.post("/warning/deliver", json={
+            "junction_id": "MY-001", "camera_id": "CAM 01",
+            "state": "caution", "reasons": ["approaching"],
+        })
+        with client.websocket_connect("/ws") as ws:
+            msg = ws.receive_json()
+            assert "warning" in msg
+            assert msg["warning"] is not None
+            assert msg["warning"]["state"] == "caution"
