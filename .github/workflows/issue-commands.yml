@@ -1,0 +1,65 @@
+name: Issue commands
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+
+jobs:
+  command:
+    # Issues only (not PRs), slash commands only, trusted authors only.
+    if: >-
+      !github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const STATUS = ['status: available', 'status: claimed', 'status: blocked', 'status: needs-review'];
+            const cmd = context.payload.comment.body.trim().split(/\s+/)[0].toLowerCase();
+            const user = context.payload.comment.user.login;
+            const issue = context.payload.issue;
+            const ref = { owner: context.repo.owner, repo: context.repo.repo, issue_number: issue.number };
+            const assignees = issue.assignees.map(a => a.login);
+
+            const setStatus = async (label) => {
+              for (const l of issue.labels.map(l => l.name).filter(n => STATUS.includes(n) && n !== label)) {
+                await github.rest.issues.removeLabel({ ...ref, name: l }).catch(() => {});
+              }
+              await github.rest.issues.addLabels({ ...ref, labels: [label] });
+            };
+            const say = (body) => github.rest.issues.createComment({ ...ref, body });
+            const react = () => github.rest.reactions.createForIssueComment({
+              owner: ref.owner, repo: ref.repo, comment_id: context.payload.comment.id, content: '+1' });
+
+            if (cmd === '/claim') {
+              const others = assignees.filter(a => a !== user);
+              // Last activity before this /claim comment (issue.updated_at already includes it).
+              const comments = await github.paginate(github.rest.issues.listComments, { ...ref, per_page: 100 });
+              const prior = comments.filter(c => c.id !== context.payload.comment.id).pop();
+              const last = new Date(prior ? prior.created_at : issue.created_at).getTime();
+              const stale = others.length > 0 && Date.now() - last > 24 * 60 * 60 * 1000;
+              if (others.length && !stale) {
+                return say(`Already claimed by @${others.join(', @')}. It can be taken over after 24h without activity, or ask them to \`/release\`.`);
+              }
+              if (others.length) await github.rest.issues.removeAssignees({ ...ref, assignees: others });
+              await github.rest.issues.addAssignees({ ...ref, assignees: [user] });
+              await setStatus('status: claimed');
+            } else if (cmd === '/release') {
+              if (!assignees.includes(user)) return say(`@${user} you don't hold this claim.`);
+              await github.rest.issues.removeAssignees({ ...ref, assignees: [user] });
+              await setStatus('status: available');
+            } else if (cmd === '/block') {
+              await setStatus('status: blocked');
+            } else if (cmd === '/unblock') {
+              await setStatus(assignees.length ? 'status: claimed' : 'status: available');
+            } else if (cmd === '/review') {
+              await setStatus('status: needs-review');
+            } else {
+              return;
+            }
+            await react();
