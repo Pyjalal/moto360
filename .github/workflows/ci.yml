@@ -13,7 +13,7 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements-dev.txt
       - run: ruff check .
-      - run: pytest
+      - run: python -m pytest
   frontend:
     runs-on: ubuntu-latest
     defaults:

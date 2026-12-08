@@ -84,4 +84,4 @@ Install Python 3.12 and Node.js 22.12 or newer (22, 24, or 26+). From the reposi
 
 Open the URL printed by Vite. The scaffold shows unavailable workspace states; camera processing, prediction and warning delivery are not implemented. The backend exposes `/health`, `/events` and `/ws`; the WebSocket currently sends an unavailable status, not live events. The event store uses `moto360.sqlite3` in the working directory, or the `MOTO360_DB` environment variable for another path. This local development API has no authentication and must not be exposed to untrusted networks. Shared message definitions and limitations are in [docs/contracts](docs/contracts/README.md).
 
-Run backend checks from `backend/` with `ruff check .` and `pytest`; run frontend checks with `npm --prefix frontend run lint`, `npm --prefix frontend test`, and `npm --prefix frontend run build`.
+Run backend checks from `backend/` with `ruff check .` and `python -m pytest`; run frontend checks with `npm --prefix frontend run lint`, `npm --prefix frontend test`, and `npm --prefix frontend run build`.
