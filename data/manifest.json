@@ -1,0 +1,73 @@
+{
+  "description": "MOTO360 simulation data manifest. All entries are synthetic unless explicitly labelled otherwise.",
+  "scenarios": {
+    "V01": {
+      "description": "Normal traffic — both straight in separate lanes, no conflict",
+      "expected_decision": "monitor",
+      "simulation": {
+        "source": "backend/simulation.py",
+        "output_endpoint": "POST /simulation/run",
+        "synthetic": true,
+        "fps": 10,
+        "duration_s": 10.0
+      },
+      "clip": {
+        "filename": "synthetic_v01_normal_traffic.mp4",
+        "synthetic": true,
+        "status": "not-yet-generated",
+        "source": "AI video generation (external tool, not in repo)",
+        "duration_s": 10,
+        "quality_check": "pending"
+      }
+    },
+    "V02": {
+      "description": "Dangerous turn — sedan turns across motorcycle's path, conflict",
+      "expected_decision": "conflict",
+      "simulation": {
+        "source": "backend/simulation.py",
+        "output_endpoint": "POST /simulation/run",
+        "synthetic": true,
+        "fps": 10,
+        "duration_s": 10.0
+      },
+      "clip": {
+        "filename": "synthetic_v02_dangerous_turn.mp4",
+        "synthetic": true,
+        "status": "not-yet-generated",
+        "source": "AI video generation (external tool, not in repo)",
+        "duration_s": 10,
+        "quality_check": "pending"
+      }
+    },
+    "V03": {
+      "description": "Safe turn — car waits (stationary) while motorcycle passes",
+      "expected_decision": "caution",
+      "simulation": {
+        "source": "backend/simulation.py",
+        "output_endpoint": "POST /simulation/run",
+        "synthetic": true,
+        "fps": 10,
+        "duration_s": 10.0
+      },
+      "clip": {
+        "filename": "synthetic_v03_safe_turn.mp4",
+        "synthetic": true,
+        "status": "not-yet-generated",
+        "source": "AI video generation (external tool, not in repo)",
+        "duration_s": 10,
+        "quality_check": "pending"
+      }
+    }
+  },
+  "quality_checks": {
+    "description": "Quality checks for AI-generated clips (not yet generated). When clips exist, verify: correct lanes, no morphing/teleporting, no camera movement, no overlays.",
+    "checks": [
+      "Correct lane geometry (LHT T-junction)",
+      "No morphing or teleporting of vehicles",
+      "No camera movement",
+      "No detection boxes or warning overlays in the clip",
+      "Filename and metadata labelled 'synthetic'"
+    ]
+  },
+  "large_file_policy": "AI-generated MP4 clips are kept out of git. When generated, store externally and reference here. Simulation output is generated on demand via the API."
+}

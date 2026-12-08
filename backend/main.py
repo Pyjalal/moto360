@@ -46,6 +46,7 @@ from incident import (
     record_action,
 )
 from prediction import Predictor, TrackSnapshot, TransparentPredictor
+from simulation import list_scenarios, run_scenario
 from vision import VisionPipeline, draw_tracks
 from warning import (
     acknowledge,
@@ -643,3 +644,24 @@ def incident_close(incident_id: str, req: CloseInput):
         return close_incident(incident_id, req.outcome, req.actor)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+# Simulation (V01-V03 footage and ground truth)
+
+
+class SimulationRunInput(BaseModel):
+    scenario_id: str = Field(min_length=1, description="V01, V02, or V03")
+
+
+@app.get("/simulation/scenarios")
+def sim_scenarios():
+    return list_scenarios()
+
+
+@app.post("/simulation/run")
+def sim_run(req: SimulationRunInput):
+    try:
+        result = run_scenario(req.scenario_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return result.to_dict()

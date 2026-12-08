@@ -456,3 +456,35 @@ def test_incident_create_rejects_invalid_risk():
             "risk_level": "monitor",
         })
         assert resp.status_code == 422
+
+
+# Simulation endpoint tests (V01-V03)
+
+
+def test_simulation_scenarios():
+    with TestClient(main.app) as client:
+        resp = client.get("/simulation/scenarios")
+        assert resp.status_code == 200
+        scenarios = resp.json()
+        assert len(scenarios) == 3
+        ids = {s["scenario_id"] for s in scenarios}
+        assert ids == {"V01", "V02", "V03"}
+        for s in scenarios:
+            assert s["synthetic"] is True
+
+
+def test_simulation_run_v01():
+    with TestClient(main.app) as client:
+        resp = client.post("/simulation/run", json={"scenario_id": "V01"})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["scenario_id"] == "V01"
+        assert data["synthetic"] is True
+        assert len(data["frames"]) == 100  # 10s * 10fps
+        assert len(data["ground_truth"]) == 100
+
+
+def test_simulation_run_invalid():
+    with TestClient(main.app) as client:
+        resp = client.post("/simulation/run", json={"scenario_id": "V99"})
+        assert resp.status_code == 422
