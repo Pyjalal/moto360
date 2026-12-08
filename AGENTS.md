@@ -49,6 +49,8 @@ When you find work that you won't do yourself — a sub-task, a dependency, a bu
 
 Commands are a comment whose first line starts with the command. They work for the repo owner and collaborators.
 
+> **Windows / Git Bash:** the shell rewrites a leading `/` into a file path, so `gh issue comment 5 --body "/claim"` posts `C:/Program Files/Git/claim` and nothing happens. Prefix the command with `MSYS_NO_PATHCONV=1`, or use PowerShell.
+
 | Command | Effect |
 |---|---|
 | `/claim` | Assign yourself, set `status: claimed` |
