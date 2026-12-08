@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import calibration
+import connectivity
 import incident
 import main
 import warning
@@ -16,6 +17,7 @@ def _reset_session(tmp_path, monkeypatch):
     monkeypatch.setattr(calibration, "DB_PATH", db)
     monkeypatch.setattr(warning, "DB_PATH", db)
     monkeypatch.setattr(incident, "DB_PATH", db)
+    monkeypatch.setattr(connectivity, "DB_PATH", db)
     main.session.stop()
     yield
     main.session.stop()
@@ -487,4 +489,96 @@ def test_simulation_run_v01():
 def test_simulation_run_invalid():
     with TestClient(main.app) as client:
         resp = client.post("/simulation/run", json={"scenario_id": "V99"})
+        assert resp.status_code == 422
+
+
+# Connectivity and latency measurement tests (M07 5G Control Centre)
+
+
+def test_connectivity_status_when_empty():
+    with TestClient(main.app) as client:
+        resp = client.get("/connectivity/status")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["online"] is False
+        assert data["recent_count"] == 0
+        assert data["delivery_success_rate"] == 0.0
+
+
+def test_connectivity_measure_success():
+    with TestClient(main.app) as client:
+        now = "2026-01-01T00:00:00+00:00"
+        ack = "2026-01-01T00:00:00.150+00:00"
+        resp = client.post("/connectivity/measure", json={
+            "event_id": "evt-1",
+            "trigger_at": now,
+            "delivery_at": now,
+            "render_ack_at": ack,
+            "mode": "local",
+        })
+        assert resp.status_code == 201
+        data = resp.json()
+        assert data["failed"] is False
+        assert data["rtt_ms"] is not None
+        assert data["rtt_ms"] > 0
+        assert data["mode"] == "local"
+
+        # Status now shows online.
+        status = client.get("/connectivity/status").json()
+        assert status["online"] is True
+        assert status["recent_count"] == 1
+        assert status["delivery_success_rate"] == 1.0
+
+
+def test_connectivity_measure_failed():
+    with TestClient(main.app) as client:
+        resp = client.post("/connectivity/measure", json={
+            "event_id": "evt-2",
+            "trigger_at": "2026-01-01T00:00:00+00:00",
+            "delivery_at": "2026-01-01T00:00:01+00:00",
+            "mode": "relay",
+        })
+        assert resp.status_code == 201
+        data = resp.json()
+        assert data["failed"] is True
+        assert data["failure_reason"] == "No render ACK received"
+
+
+def test_connectivity_measure_expired_delivery():
+    with TestClient(main.app) as client:
+        resp = client.post("/connectivity/measure", json={
+            "event_id": "evt-3",
+            "trigger_at": "2026-01-01T00:00:00+00:00",
+            "delivery_at": "2026-01-01T00:00:12+00:00",
+            "expires_at": "2026-01-01T00:00:10+00:00",
+            "render_ack_at": "2026-01-01T00:00:12+00:00",
+            "mode": "local",
+        })
+        assert resp.status_code == 201
+        data = resp.json()
+        assert data["failure_reason"] == "Delivered after expiry"
+
+
+def test_connectivity_measurements_list():
+    with TestClient(main.app) as client:
+        for i in range(3):
+            client.post("/connectivity/measure", json={
+                "event_id": f"evt-{i}",
+                "trigger_at": "2026-01-01T00:00:00+00:00",
+                "delivery_at": "2026-01-01T00:00:01+00:00",
+                "render_ack_at": "2026-01-01T00:00:01.100+00:00",
+            })
+        resp = client.get("/connectivity/measurements")
+        assert resp.status_code == 200
+        assert len(resp.json()) == 3
+
+
+def test_connectivity_measure_rejects_invalid_mode():
+    with TestClient(main.app) as client:
+        resp = client.post("/connectivity/measure", json={
+            "event_id": "evt-x",
+            "trigger_at": "2026-01-01T00:00:00+00:00",
+            "delivery_at": "2026-01-01T00:00:01+00:00",
+            "mode": "cellular",
+        })
         assert resp.status_code == 422
