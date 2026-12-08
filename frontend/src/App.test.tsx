@@ -29,6 +29,13 @@ test('each non-live workspace route shows unavailable state', () => {
   }
 })
 
+test('roadside display route renders full-screen display', () => {
+  window.history.pushState({}, '', '/roadside-display')
+  const view = render(<App />)
+  expect(screen.getByLabelText('Roadside warning display')).toBeTruthy()
+  view.unmount()
+})
+
 test('live intelligence route shows the vision controls and initial unavailable state', () => {
   window.history.pushState({}, '', '/')
   const view = render(<App />)

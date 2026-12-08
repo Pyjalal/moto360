@@ -1,5 +1,6 @@
 import { LiveIntelligence } from './LiveIntelligence'
 import { JunctionStudio } from './JunctionStudio'
+import { RoadsideDisplay } from './RoadsideDisplay'
 
 const workspaces = [
   { path: '/', name: 'Live Intelligence', description: 'Monitor camera observations and conflict decisions.' },
@@ -10,12 +11,14 @@ const workspaces = [
 ]
 
 export function App() {
-  const workspace = workspaces.find((item) => item.path === window.location.pathname)
+  const path = window.location.pathname
+  const workspace = workspaces.find((item) => item.path === path)
+  const isRoadsideDisplay = path === '/roadside-display'
   return <div className="layout">
     <header><a className="brand" href="/">MOTO360 <span>Junction safety</span></a></header>
     <nav aria-label="Workspaces">{workspaces.map((item) => <a key={item.path} href={item.path} aria-current={workspace?.path === item.path ? 'page' : undefined}>{item.name}</a>)}</nav>
     <main>
-      {workspace ? (
+      {isRoadsideDisplay ? <RoadsideDisplay /> : workspace ? (
         workspace.path === '/' ? <LiveIntelligence /> : workspace.path === '/sites' ? <JunctionStudio /> : <><p className="eyebrow">Workspace</p><h1>{workspace.name}</h1><p>{workspace.description}</p><section className="notice" aria-label="System status"><strong>SYSTEM UNAVAILABLE</strong><p>This workspace is not implemented yet. No camera monitoring or warnings are active.</p></section></>
       ) : <><h1>Page not found</h1><p>Choose a workspace from the navigation.</p></>}
     </main>
