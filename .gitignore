@@ -8,3 +8,6 @@ __pycache__/
 frontend/node_modules/
 frontend/dist/
 *.pt
+data/*.mp4
+data/*.avi
+data/*.mov
