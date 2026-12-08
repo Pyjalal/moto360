@@ -20,7 +20,7 @@ class MockWebSocket {
 vi.stubGlobal('WebSocket', MockWebSocket)
 
 test('each non-live workspace route shows unavailable state', () => {
-  for (const [path, name] of [['/sites', 'Sites'], ['/safety-lab', 'Safety Lab'], ['/insights', 'Insights'], ['/connectivity', 'Connectivity']] as const) {
+  for (const [path, name] of [['/safety-lab', 'Safety Lab'], ['/insights', 'Insights'], ['/connectivity', 'Connectivity']] as const) {
     window.history.pushState({}, '', path)
     const view = render(<App />)
     expect(screen.getByRole('heading', { name })).toBeTruthy()
@@ -35,6 +35,14 @@ test('live intelligence route shows the vision controls and initial unavailable 
   expect(screen.getByRole('heading', { name: 'Live Intelligence' })).toBeTruthy()
   expect(screen.getByText('SYSTEM UNAVAILABLE')).toBeTruthy()
   expect(screen.getByLabelText('Video source (MP4 path or RTSP URL)')).toBeTruthy()
+  view.unmount()
+})
+
+test('sites route shows the junction studio calibration controls', () => {
+  window.history.pushState({}, '', '/sites')
+  const view = render(<App />)
+  expect(screen.getByRole('heading', { name: 'Sites' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Calibration' })).toBeTruthy()
   view.unmount()
 })
 
