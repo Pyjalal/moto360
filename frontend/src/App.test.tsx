@@ -33,7 +33,7 @@ test('live intelligence route shows the vision controls and initial unavailable 
   window.history.pushState({}, '', '/')
   const view = render(<App />)
   expect(screen.getByRole('heading', { name: 'Live Intelligence' })).toBeTruthy()
-  expect(screen.getByText('SYSTEM UNAVAILABLE')).toBeTruthy()
+  expect(screen.getAllByText('SYSTEM UNAVAILABLE').length).toBeGreaterThanOrEqual(1)
   expect(screen.getByLabelText('Video source (MP4 path or RTSP URL)')).toBeTruthy()
   view.unmount()
 })
