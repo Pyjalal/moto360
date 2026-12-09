@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0B0F14">
+  <title>MOTO360 Helmet Companion</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>MOTO360 <span>Helmet Companion</span></h1>
+    <p class="sub">Relays road cautions from the MOTO360 backend to the helmet display.</p>
+  </header>
+
+  <div id="sim-banner" class="banner banner-sim" hidden role="status">
+    <strong>SIMULATED HELMET</strong>
+    <span>No Bluetooth and no hardware are in use. The display below is an in-page model.</span>
+  </div>
+
+  <div id="unsupported" class="banner banner-unsupported" hidden role="alert">
+    <strong>Bluetooth not available in this browser</strong>
+    <span id="unsupported-reason"></span>
+    <span>You can still run the simulated helmet.</span>
+  </div>
+
+  <noscript><div class="banner banner-unsupported"><strong>JavaScript is required.</strong></div></noscript>
+
+  <main>
+    <section class="panel" aria-labelledby="mirror-title">
+      <h2 id="mirror-title">Helmet display</h2>
+      <div id="hud" class="hud hud-unavailable" aria-live="assertive">
+        <div id="hud-text" class="hud-text">-- X --</div>
+        <div id="hud-arrow" class="hud-arrow" aria-hidden="true"></div>
+      </div>
+      <p id="hud-caption" class="caption">Helmet not connected.</p>
+      <p class="caption muted">A blank display is not permission to go.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="link-title">
+      <h2 id="link-title">Links</h2>
+      <dl class="links">
+        <div><dt>Backend</dt><dd><span id="backend-chip" class="chip chip-unavailable">UNAVAILABLE</span><small id="backend-detail"></small></dd></div>
+        <div><dt>Helmet</dt><dd><span id="helmet-chip" class="chip chip-unavailable">NOT CONNECTED</span><small id="helmet-detail"></small></dd></div>
+      </dl>
+      <div class="actions">
+        <button id="btn-connect" class="btn btn-primary" type="button">Connect helmet</button>
+        <button id="btn-simulate" class="btn" type="button">Use simulated helmet</button>
+        <button id="btn-disconnect" class="btn" type="button" hidden>Disconnect</button>
+      </div>
+      <p id="action-error" class="error" role="alert" hidden></p>
+      <label class="field">
+        <span>Backend address</span>
+        <input id="base-url" type="url" inputmode="url" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="check">
+        <input id="mute" type="checkbox"> <span>Mute helmet tone</span>
+      </label>
+    </section>
+
+    <section class="panel" aria-labelledby="msg-title">
+      <h2 id="msg-title">Last message</h2>
+      <p id="hex" class="hex">no message sent yet</p>
+      <dl class="grid">
+        <div><dt>State</dt><dd id="m-state">-</dd></div>
+        <div><dt>Side</dt><dd id="m-side">-</dd></div>
+        <div><dt>TTL</dt><dd id="m-ttl">-</dd></div>
+        <div><dt>Seq</dt><dd id="m-seq">-</dd></div>
+        <div><dt>Why</dt><dd id="m-reason">-</dd></div>
+        <div><dt>Sent</dt><dd id="m-count">0</dd></div>
+      </dl>
+    </section>
+
+    <section class="panel" aria-labelledby="time-title">
+      <h2 id="time-title">Timings (measured on this device)</h2>
+      <dl class="grid">
+        <div><dt>Backend fetch</dt><dd id="t-fetch">-</dd></div>
+        <div><dt id="t-write-label">BLE write</dt><dd id="t-write">-</dd></div>
+        <div><dt>Poll failures</dt><dd id="t-pollfail">0</dd></div>
+        <div><dt>Write failures</dt><dd id="t-writefail">0</dd></div>
+      </dl>
+      <p id="t-note" class="caption muted"></p>
+    </section>
+
+    <section class="panel" aria-labelledby="status-title">
+      <h2 id="status-title">Helmet status</h2>
+      <p id="status-line" class="caption">No status received.</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>Prototype. Never tested against real helmet hardware. Warnings come from the backend; this page invents none.</p>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
