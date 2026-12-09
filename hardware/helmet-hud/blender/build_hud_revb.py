@@ -397,7 +397,7 @@ def build():
     area('fill helmet', C['studio_helmet'], (480, 380, 120), (0, 60, 0), 1.6e7, 500)
     area('port light', C['studio_helmet'], (-80, 430, 0), (30, 110, -10), 9e7, 200)   # reaches into the eye port
     area('rim helmet', C['studio_helmet'], (150, -420, 380), (0, 0, 40), 3e7, 300)
-    cam('cam in-helmet', C['studio_helmet'], (-250, 560, 70), (10, 80, -6), 50)
+    cam('cam in-helmet', C['studio_helmet'], (-330, 600, 70), (-14, 60, 2), 50)
 
     # ---- rider's-eye view
     junction(C['junction'], M)
@@ -410,6 +410,8 @@ def build():
     sc.camera = bpy.data.objects['cam hero']
     return sc, C
 
+
+exec(compile(open(os.path.join(HERE, 'revb_detail.py'), encoding='utf8').read(), os.path.join(HERE, 'revb_detail.py'), 'exec'))
 
 SHOTS = {
     'hud-hero.png': ('cam hero', ('hero', 'studio_hero'), (0.012, 0.013, 0.016), 1.0),

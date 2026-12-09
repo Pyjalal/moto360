@@ -173,7 +173,7 @@ pres.addSection({ title: "Product and business" });
 {
   const s = content("Product and business", "Frugal innovation: every part is real and orderable");
   s.addImage({ path: R("hud-exploded.png"), x: 0.6, y: 1.65, w: 6.9, h: 3.88, objectName: "exploded render" });
-  T(s, "Optics pod (left) and main unit (right). Board passes KiCad rule checks; nothing fabricated yet.", { x: 0.6, y: 5.6, w: 6.9, h: 0.3, fontSize: 11, color: MUTED });
+  T(s, "Rendered product model with part prices. Board passes KiCad rule checks; nothing fabricated yet.", { x: 0.6, y: 5.6, w: 6.9, h: 0.3, fontSize: 11, color: MUTED });
   const cell = (t, o) => ({ text: t, options: Object.assign({ color: INK, fontSize: 13, fill: { color: CARD }, border: { type: "solid", color: "2A3442", pt: 1 } }, o || {}) });
   const head = (t) => cell(t, { bold: true, color: AMBER });
   s.addTable([
