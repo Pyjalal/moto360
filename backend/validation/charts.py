@@ -17,7 +17,7 @@ def style(ax):
         ax.spines[s].set_visible(False)
     for s in ("left", "bottom"):
         ax.spines[s].set_color(GREY)
-    ax.tick_params(colors=FG, labelsize=13)
+    ax.tick_params(colors=FG, labelsize=15)
 
 
 def main():
@@ -38,21 +38,20 @@ def main():
     fig.tight_layout()
     fig.savefig(OUT / "lead_time.png", dpi=200, facecolor=BG)
 
-    hops = lat["helmet_hud_budget_modelled"]["mean_by_hop_ms"]
-    names = {"sense": "Camera frame\n+ detection", "decide": "Decision\n+ store", "cellular": "5G to phone", "phone": "Phone relay",
-             "ble": "Bluetooth LE", "hud": "Helmet light,\ntone, display"}
+    raw = lat["helmet_hud_budget_modelled"]["mean_by_hop_ms"]
+    hops = {"Camera + AI": raw["sense"] + raw["decide"], "5G": raw["cellular"], "Phone + BLE": raw["phone"] + raw["ble"], "": raw["hud"]}
     fig, ax = plt.subplots(figsize=(9, 3.2), facecolor=BG)
     style(ax)
     left = 0
     for i, (k, v) in enumerate(hops.items()):
-        ax.barh([0], [v], left=left, color=AMBER if i % 2 == 0 else "#C98200", edgecolor=BG, height=0.5)
-        ax.text(left + v / 2, 0.42, names[k], ha="center", va="bottom", color=FG, fontsize=11)
-        ax.text(left + v / 2, 0, f"{v:.0f}", ha="center", va="center", color=BG, fontsize=13, fontweight="bold")
+        ax.barh([0], [v], left=left, color=AMBER if i % 2 == 0 else "#C98200", edgecolor=BG, height=0.55)
+        ax.text(left + v / 2, 0.42, k, ha="center", va="bottom", color=FG, fontsize=17)
+        ax.text(left + v / 2, 0, f"{v:.0f}", ha="center", va="center", color=BG, fontsize=17, fontweight="bold")
         left += v
     ax.set_ylim(-0.5, 1.1)
     ax.set_yticks([])
     ax.spines["left"].set_visible(False)
-    ax.set_xlabel("Milliseconds from camera frame to helmet (mean per hop; radio hops are modelled)", color=FG, fontsize=13)
+    ax.set_xlabel("Mean milliseconds per hop; last block is the helmet (radio hops are modelled)", color=FG, fontsize=16)
     fig.tight_layout()
     fig.savefig(OUT / "latency_budget.png", dpi=200, facecolor=BG)
 
