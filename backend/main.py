@@ -1,0 +1,712 @@
+import json
+import os
+import sqlite3
+import threading
+import time
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import cv2
+import numpy as np
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Query,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+)
+from pydantic import BaseModel, Field
+
+from calibration import (
+    CalibrationPoint,
+    CalibrationResult,
+    JunctionConfig,
+    Zone,
+    compute_calibration,
+    list_junctions,
+    load_junction,
+    save_junction,
+    t_junction_preset,
+    zone_to_metres,
+)
+from connectivity import (
+    get_connectivity_status,
+    list_measurements,
+    measure_delivery,
+)
+from incident import (
+    CLASSIFICATIONS as INCIDENT_CLASSIFICATIONS,
+)
+from incident import (
+    assign_owner,
+    classify_incident,
+    close_incident,
+    create_incident,
+    get_incident,
+    list_incidents,
+    record_action,
+)
+from prediction import Predictor, TrackSnapshot, TransparentPredictor
+from simulation import list_scenarios, run_scenario
+from vision import VisionPipeline, draw_tracks
+from warning import (
+    acknowledge,
+    current_warning,
+    deliver_warning,
+    list_acks,
+)
+
+app = FastAPI(title="MOTO360 API")
+DB_PATH = Path(os.environ.get("MOTO360_DB", "moto360.sqlite3"))
+
+
+def connect():
+    db = sqlite3.connect(DB_PATH, timeout=10)
+    db.row_factory = sqlite3.Row
+    db.execute("CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, event_type TEXT NOT NULL, recorded_at TEXT NOT NULL, payload TEXT NOT NULL)")
+    return db
+
+
+class EventInput(BaseModel):
+    event_type: str = Field(min_length=1, max_length=100)
+    payload: dict[str, Any]
+
+
+def serialize(row):
+    return {**dict(row), "payload": json.loads(row["payload"])}
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.post("/events", status_code=201)
+def append_event(event: EventInput):
+    event_id = str(uuid4())
+    recorded_at = datetime.now(UTC).isoformat()
+    with closing(connect()) as db, db:
+        cursor = db.execute(
+            "INSERT INTO events (event_id, event_type, recorded_at, payload) VALUES (?, ?, ?, ?)",
+            (event_id, event.event_type, recorded_at, json.dumps(event.payload, allow_nan=False)),
+        )
+        row = db.execute("SELECT * FROM events WHERE sequence = ?", (cursor.lastrowid,)).fetchone()
+    return serialize(row)
+
+
+@app.get("/events")
+def query_events(after: int = Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=500)):
+    with closing(connect()) as db:
+        rows = db.execute("SELECT * FROM events WHERE sequence > ? ORDER BY sequence LIMIT ?", (after, limit)).fetchall()
+    return [serialize(row) for row in rows]
+
+
+# Vision session management
+
+
+class VisionSession:
+    """Manages a background vision pipeline reading from a video source.
+
+    The session runs the pipeline in a daemon thread, processing frames as
+    fast as the source provides them.  The latest annotated JPEG and status
+    snapshot are kept in memory for MJPEG streaming and WebSocket consumers.
+    """
+
+    def __init__(self) -> None:
+        self.pipeline: VisionPipeline | None = None
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._latest_jpeg: bytes | None = None
+        self._latest_status: dict[str, Any] = {
+            "state": "unavailable",
+            "reasons": ["No video source configured"],
+            "fps": 0.0,
+            "processing_latency_ms": 0.0,
+            "frame_fresh": False,
+            "active_tracks": 0,
+            "lost_tracks": 0,
+        }
+        self._latest_observations: list[dict[str, Any]] = []
+        self.source: str | None = None
+        self.camera_id: str = "cam-001"
+
+    @property
+    def is_running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self, source: str, camera_id: str = "cam-001") -> None:
+        if self.is_running:
+            raise RuntimeError("Vision session is already running; stop it first")
+        self.pipeline = VisionPipeline(camera_id=camera_id)
+        self.source = source
+        self.camera_id = camera_id
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+            self._thread = None
+        self.pipeline = None
+        self.source = None
+        with self._lock:
+            self._latest_jpeg = None
+            self._latest_status = {
+                "state": "unavailable",
+                "reasons": ["Vision session stopped"],
+                "fps": 0.0,
+                "processing_latency_ms": 0.0,
+                "frame_fresh": False,
+                "active_tracks": 0,
+                "lost_tracks": 0,
+            }
+            self._latest_observations = []
+
+    def _run(self) -> None:
+        cap = VisionPipeline.open_source(self.source)
+        try:
+            for _, frame in VisionPipeline.iter_frames(cap):
+                if self._stop.is_set():
+                    break
+                capture_epoch = time.time()
+                observations, status = self.pipeline.process_frame(frame, capture_epoch)
+                annotated = draw_tracks(frame.copy(), observations)
+                ok, buf = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 70])
+                with self._lock:
+                    if ok:
+                        self._latest_jpeg = buf.tobytes()
+                    self._latest_status = status.to_dict()
+                    self._latest_observations = [obs.to_dict() for obs in observations]
+                # For RTSP (infinite stream), pace to ~30 FPS max.
+                time.sleep(1.0 / 30)
+        except (ValueError, OSError, RuntimeError):
+            with self._lock:
+                self._latest_status = {
+                    "state": "unavailable",
+                    "reasons": ["Vision pipeline error"],
+                    "fps": 0.0,
+                    "processing_latency_ms": 0.0,
+                    "frame_fresh": False,
+                    "active_tracks": 0,
+                    "lost_tracks": 0,
+                }
+        finally:
+            cap.release()
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            result = dict(self._latest_status)
+        result["source"] = self.source
+        result["camera_id"] = self.camera_id
+        result["running"] = self.is_running
+        return result
+
+    def tracks(self) -> list[dict[str, Any]]:
+        if self.pipeline is None:
+            return []
+        return self.pipeline.get_tracks()
+
+    def latest_observations(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return list(self._latest_observations)
+
+    def latest_jpeg(self) -> bytes | None:
+        with self._lock:
+            return self._latest_jpeg
+
+
+session = VisionSession()
+
+
+class VisionStartInput(BaseModel):
+    source: str = Field(min_length=1, description="MP4 file path or RTSP URL")
+    camera_id: str = Field(default="cam-001", min_length=1)
+
+
+@app.post("/vision/start")
+def vision_start(req: VisionStartInput):
+    try:
+        session.start(req.source, req.camera_id)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"source": req.source, "camera_id": req.camera_id, "running": True}
+
+
+@app.post("/vision/stop")
+def vision_stop():
+    session.stop()
+    return {"running": False}
+
+
+@app.get("/vision/status")
+def vision_status():
+    return session.status()
+
+
+@app.get("/vision/tracks")
+def vision_tracks():
+    return session.tracks()
+
+
+@app.get("/vision/stream")
+def vision_stream():
+    """MJPEG stream of the live annotated video feed."""
+    jpeg = session.latest_jpeg()
+    if jpeg is None:
+        return Response(status_code=503, content="No video stream available")
+    return Response(content=jpeg, media_type="image/jpeg")
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    await websocket.accept()
+    try:
+        while True:
+            status = session.status()
+            observations = session.latest_observations()
+            prediction = _current_prediction()
+            warning = current_warning()
+            await websocket.send_json({
+                "type": "vision",
+                "status": status,
+                "observations": observations,
+                "prediction": prediction,
+                "warning": warning,
+            })
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+
+
+# Junction Studio (calibration and lane zones)
+
+
+class CalibPointInput(BaseModel):
+    pixel_u: float = Field(ge=0)
+    pixel_v: float = Field(ge=0)
+    metre_x: float
+    metre_y: float
+
+
+class CalibrateInput(BaseModel):
+    points: list[CalibPointInput] = Field(min_length=4)
+
+
+class ZoneInput(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    polygon_px: list[list[float]] = Field(min_length=3)
+
+
+class JunctionConfigInput(BaseModel):
+    junction_id: str = Field(min_length=1, max_length=50)
+    camera_id: str = Field(min_length=1, max_length=50)
+    traffic_rule: str = Field(default="left-hand")
+    calibration: CalibrateInput | None = None
+    lanes: list[ZoneInput] = Field(default_factory=list)
+    approach_paths: list[ZoneInput] = Field(default_factory=list)
+    turning_zone: ZoneInput | None = None
+    conflict_zone: ZoneInput | None = None
+
+
+@app.post("/junction/calibrate")
+def junction_calibrate(req: CalibrateInput):
+    points = [CalibrationPoint(pixel=(p.pixel_u, p.pixel_v), metres=(p.metre_x, p.metre_y)) for p in req.points]
+    result = compute_calibration(points)
+    return result.to_dict()
+
+
+@app.get("/junction/preset")
+def junction_preset(junction_id: str = "MY-001", camera_id: str = "CAM 01"):
+    return t_junction_preset(junction_id, camera_id)
+
+
+@app.post("/junction/save")
+def junction_save(req: JunctionConfigInput):
+    calib: CalibrationResult | None = None
+    if req.calibration:
+        pts = [CalibrationPoint(pixel=(p.pixel_u, p.pixel_v), metres=(p.metre_x, p.metre_y)) for p in req.calibration.points]
+        calib = compute_calibration(pts)
+    zones = [
+        Zone(name=z.name, polygon_px=[tuple(c) for c in z.polygon_px])
+        for z in req.lanes
+    ]
+    paths = [
+        Zone(name=z.name, polygon_px=[tuple(c) for c in z.polygon_px])
+        for z in req.approach_paths
+    ]
+    turning = Zone(name=req.turning_zone.name, polygon_px=[tuple(c) for c in req.turning_zone.polygon_px]) if req.turning_zone else None
+    conflict = Zone(name=req.conflict_zone.name, polygon_px=[tuple(c) for c in req.conflict_zone.polygon_px]) if req.conflict_zone else None
+    if calib:
+        for z in zones + paths:
+            zone_to_metres(z, calib)
+        if turning:
+            zone_to_metres(turning, calib)
+        if conflict:
+            zone_to_metres(conflict, calib)
+    config = JunctionConfig(
+        junction_id=req.junction_id,
+        camera_id=req.camera_id,
+        calibration=calib,
+        lanes=zones,
+        approach_paths=paths,
+        turning_zone=turning,
+        conflict_zone=conflict,
+        traffic_rule=req.traffic_rule,
+    )
+    save_junction(config)
+    return config.to_dict()
+
+
+@app.get("/junction/{junction_id}/{camera_id}")
+def junction_load(junction_id: str, camera_id: str):
+    config = load_junction(junction_id, camera_id)
+    if config is None:
+        raise HTTPException(status_code=404, detail="Junction config not found")
+    return config
+
+
+@app.get("/junctions")
+def junction_list():
+    return list_junctions()
+
+
+# Prediction engine
+
+
+predictor: Predictor = TransparentPredictor()
+
+
+class PredictionInput(BaseModel):
+    junction_id: str = Field(min_length=1)
+    camera_id: str = Field(min_length=1)
+
+
+def _observations_to_snapshots(
+    observations: list[dict[str, Any]],
+    calibration: CalibrationResult | None,
+) -> list[TrackSnapshot]:
+    """Convert raw pixel observations to metre-space track snapshots."""
+    if calibration is None:
+        return []
+    # Group observations by track_id, take the latest two for velocity.
+    by_track: dict[int, list[dict[str, Any]]] = {}
+    for obs in observations:
+        tid = obs.get("track_id")
+        if tid is None:
+            continue
+        by_track.setdefault(tid, []).append(obs)
+    snapshots: list[TrackSnapshot] = []
+    for tid, obs_list in by_track.items():
+        obs_list.sort(key=lambda o: o.get("observed_at", ""))
+        latest = obs_list[-1]
+        bbox = latest.get("bbox_px", [0, 0, 0, 0])
+        if len(bbox) < 4:
+            continue
+        center_px = ((bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2)
+        pos_metres = calibration.pixel_to_metres(center_px[0], center_px[1])
+        # Estimate velocity from the last two observations.
+        vx, vy = 0.0, 0.0
+        if len(obs_list) >= 2:
+            prev = obs_list[-2]
+            prev_bbox = prev.get("bbox_px", [0, 0, 0, 0])
+            if len(prev_bbox) >= 4:
+                prev_center = ((prev_bbox[0] + prev_bbox[2]) / 2, (prev_bbox[1] + prev_bbox[3]) / 2)
+                prev_metres = calibration.pixel_to_metres(prev_center[0], prev_center[1])
+                try:
+                    t1 = datetime.fromisoformat(prev.get("observed_at", "")).timestamp()
+                    t2 = datetime.fromisoformat(latest.get("observed_at", "")).timestamp()
+                    dt = t2 - t1
+                    if dt > 0:
+                        vx = (pos_metres[0] - prev_metres[0]) / dt
+                        vy = (pos_metres[1] - prev_metres[1]) / dt
+                except (ValueError, OSError):
+                    pass
+    observed_epoch = 0.0
+    try:
+        observed_epoch = datetime.fromisoformat(latest.get("observed_at", "")).timestamp()
+    except (ValueError, OSError):
+        observed_epoch = time.time()
+    snapshots.append(
+        TrackSnapshot(
+            track_id=tid,
+            cls=latest.get("class", "vehicle"),
+            position_metres=pos_metres,
+            velocity_metres_s=(vx, vy),
+            observed_at=observed_epoch,
+            confidence=float(latest.get("confidence", 0.0)),
+        )
+    )
+    return snapshots
+
+
+def _current_prediction() -> dict[str, Any]:
+    """Compute the current prediction decision from the live session."""
+    junctions = list_junctions()
+    if not junctions:
+        return {"state": "unavailable", "reasons": ["No junction configured"], "inputs": {}}
+    j = junctions[0]
+    junction = load_junction(j["junction_id"], j["camera_id"])
+    if junction is None or junction.get("calibration") is None:
+        return {"state": "unavailable", "reasons": ["Junction not calibrated"], "inputs": {}}
+    calib_data = junction["calibration"]
+    calib = CalibrationResult(
+        homography=np.array(calib_data["homography"]).reshape(3, 3),
+        reprojection_error=calib_data["reprojection_error"],
+    )
+    observations = session.latest_observations()
+    tracks = _observations_to_snapshots(observations, calib)
+    status = session.status()
+    decision = predictor.predict(tracks, junction, status.get("frame_fresh", False))
+    result = decision.to_dict()
+    # Product rule 4: immediate caution never waits for operator action.
+    # Auto-deliver a warning when the decision is caution or conflict.
+    if result["state"] in ("caution", "conflict"):
+        try:
+            deliver_warning(
+                junction_id=j["junction_id"],
+                camera_id=j["camera_id"],
+                state=result["state"],
+                reasons=result["reasons"],
+            )
+        except (ValueError, OSError):
+            pass
+    return result
+
+
+@app.post("/prediction/evaluate")
+def prediction_evaluate(req: PredictionInput):
+    junction = load_junction(req.junction_id, req.camera_id)
+    if junction is None:
+        raise HTTPException(status_code=404, detail="Junction config not found")
+    if junction.get("calibration") is None:
+        raise HTTPException(status_code=400, detail="Junction has no calibration")
+    calib_data = junction["calibration"]
+    calib = CalibrationResult(
+        homography=np.array(calib_data["homography"]).reshape(3, 3),
+        reprojection_error=calib_data["reprojection_error"],
+    )
+    observations = session.latest_observations()
+    tracks = _observations_to_snapshots(observations, calib)
+    status = session.status()
+    decision = predictor.predict(tracks, junction, status.get("frame_fresh", False))
+    return decision.to_dict()
+
+
+@app.get("/prediction/status")
+def prediction_status():
+    return _current_prediction()
+
+
+# Warning delivery (M08 Smart Roadside Display)
+
+
+class WarningDeliverInput(BaseModel):
+    junction_id: str = Field(min_length=1, max_length=50)
+    camera_id: str = Field(min_length=1, max_length=50)
+    state: str = Field(description="'caution' or 'conflict'")
+    reasons: list[str] = Field(min_length=1)
+    ttl_seconds: float = Field(default=10.0, gt=0, le=300)
+
+
+class WarningAckInput(BaseModel):
+    event_id: str = Field(min_length=1)
+    rendered_at: str = Field(min_length=1)
+
+
+@app.post("/warning/deliver", status_code=201)
+def warning_deliver(req: WarningDeliverInput):
+    if req.state not in ("caution", "conflict"):
+        raise HTTPException(status_code=422, detail="state must be 'caution' or 'conflict'")
+    try:
+        warning = deliver_warning(
+            junction_id=req.junction_id,
+            camera_id=req.camera_id,
+            state=req.state,
+            reasons=req.reasons,
+            ttl_seconds=req.ttl_seconds,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return warning
+
+
+@app.get("/warning/current")
+def warning_current():
+    """Return the latest non-expired warning, or null (blank display)."""
+    return current_warning()
+
+
+@app.post("/warning/ack", status_code=201)
+def warning_ack(req: WarningAckInput):
+    ack = acknowledge(req.event_id, req.rendered_at)
+    return ack
+
+
+@app.get("/warning/acks")
+def warning_acks(event_id: str | None = Query(default=None)):
+    return list_acks(event_id)
+
+
+# Incident management (M01 Operator workflow)
+
+
+class IncidentCreateInput(BaseModel):
+    junction_id: str = Field(min_length=1, max_length=50)
+    camera_id: str = Field(min_length=1, max_length=50)
+    risk_level: str = Field(description="'caution' or 'conflict'")
+    warning_event_id: str | None = None
+    ack_status: str = Field(default="pending")
+    snapshot: dict[str, Any] | None = None
+
+
+class ClassifyInput(BaseModel):
+    classification: str = Field(description="actual-incident, near-miss, false-alert, uncertain")
+    actor: str | None = None
+
+
+class AssignInput(BaseModel):
+    owner: str = Field(min_length=1, max_length=100)
+    actor: str | None = None
+
+
+class ActionInput(BaseModel):
+    action: str = Field(min_length=1, max_length=500)
+    actor: str | None = None
+
+
+class CloseInput(BaseModel):
+    outcome: str = Field(min_length=1, max_length=500)
+    actor: str | None = None
+
+
+@app.post("/incidents", status_code=201)
+def incident_create(req: IncidentCreateInput):
+    if req.risk_level not in ("caution", "conflict"):
+        raise HTTPException(status_code=422, detail="risk_level must be 'caution' or 'conflict'")
+    try:
+        incident = create_incident(
+            junction_id=req.junction_id,
+            camera_id=req.camera_id,
+            risk_level=req.risk_level,
+            warning_event_id=req.warning_event_id,
+            ack_status=req.ack_status,
+            snapshot=req.snapshot,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return incident
+
+
+@app.get("/incidents")
+def incident_list(state: str | None = Query(default=None)):
+    return list_incidents(state)
+
+
+@app.get("/incidents/{incident_id}")
+def incident_detail(incident_id: str):
+    incident = get_incident(incident_id)
+    if incident is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    return incident
+
+
+@app.post("/incidents/{incident_id}/classify")
+def incident_classify(incident_id: str, req: ClassifyInput):
+    if req.classification not in INCIDENT_CLASSIFICATIONS:
+        raise HTTPException(status_code=422, detail=f"classification must be one of {INCIDENT_CLASSIFICATIONS}")
+    try:
+        return classify_incident(incident_id, req.classification, req.actor)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/incidents/{incident_id}/assign")
+def incident_assign(incident_id: str, req: AssignInput):
+    try:
+        return assign_owner(incident_id, req.owner, req.actor)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/incidents/{incident_id}/action")
+def incident_action(incident_id: str, req: ActionInput):
+    try:
+        return record_action(incident_id, req.action, req.actor)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/incidents/{incident_id}/close")
+def incident_close(incident_id: str, req: CloseInput):
+    try:
+        return close_incident(incident_id, req.outcome, req.actor)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+# Simulation (V01-V03 footage and ground truth)
+
+
+class SimulationRunInput(BaseModel):
+    scenario_id: str = Field(min_length=1, description="V01, V02, or V03")
+
+
+@app.get("/simulation/scenarios")
+def sim_scenarios():
+    return list_scenarios()
+
+
+@app.post("/simulation/run")
+def sim_run(req: SimulationRunInput):
+    try:
+        result = run_scenario(req.scenario_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return result.to_dict()
+
+
+# Connectivity and latency measurement (M07 5G Control Centre)
+
+
+class MeasureDeliveryInput(BaseModel):
+    event_id: str = Field(min_length=1)
+    trigger_at: str = Field(min_length=1)
+    delivery_at: str = Field(min_length=1)
+    expires_at: str | None = None
+    render_ack_at: str | None = None
+    mode: str = Field(default="local", description="'local' or 'relay'")
+
+
+@app.get("/connectivity/status")
+def connectivity_status():
+    return get_connectivity_status()
+
+
+@app.get("/connectivity/measurements")
+def connectivity_measurements(limit: int = Query(default=100, ge=1, le=500)):
+    return list_measurements(limit)
+
+
+@app.post("/connectivity/measure", status_code=201)
+def connectivity_measure(req: MeasureDeliveryInput):
+    if req.mode not in ("local", "relay"):
+        raise HTTPException(status_code=422, detail="mode must be 'local' or 'relay'")
+    try:
+        result = measure_delivery(
+            event_id=req.event_id,
+            trigger_at=req.trigger_at,
+            delivery_at=req.delivery_at,
+            expires_at=req.expires_at,
+            render_ack_at=req.render_ack_at,
+            mode=req.mode,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return result
