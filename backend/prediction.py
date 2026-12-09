@@ -35,6 +35,7 @@ STALE_THRESHOLD = 2.0
 UNCERTAINTY_MARGIN = 0.5  # metres
 TIME_HORIZON = 5.0  # seconds to forecast ahead
 CONFLICT_TIME_WINDOW = 1.5  # seconds — arrival intervals within this overlap
+MIN_MOVING_SPEED = 1.0  # m/s — below this a track is treated as stationary (velocity noise, not motion)
 
 
 @dataclass(frozen=True)
@@ -105,7 +106,7 @@ def _arrival_time_to_zone(
 
     Returns None if the track is not approaching the zone.
     """
-    if track.speed < 0.1:
+    if track.speed < MIN_MOVING_SPEED:
         return None
     # Sample the forecast path at fine resolution until we enter the zone.
     dt = 0.05
@@ -115,6 +116,29 @@ def _arrival_time_to_zone(
         if point_in_polygon_metres(pos, zone_polygon):
             return t
         t += dt
+    return None
+
+
+def _vehicle_arrival_via_turn(
+    track: TrackSnapshot,
+    turning_zone: list[tuple[float, float]],
+    conflict_zone: list[tuple[float, float]],
+) -> float | None:
+    """Arrival time of a turning vehicle at the conflict zone.
+
+    Road-aware: the forecast only counts if the vehicle is in the turning zone
+    now, or its path passes through the turning zone before the conflict zone.
+    A vehicle driving straight on in another lane cannot produce a conflict
+    just because a noisy velocity estimate points its forecast at the zone.
+    """
+    arrival = _arrival_time_to_zone(track, conflict_zone)
+    if arrival is None:
+        return None
+    if point_in_polygon_metres(track.position_metres, turning_zone):
+        return arrival
+    via = _arrival_time_to_zone(track, turning_zone)
+    if via is not None and via <= arrival:
+        return arrival
     return None
 
 
@@ -184,7 +208,7 @@ class TransparentPredictor(Predictor):
         veh_in_turning = point_in_polygon_metres(veh.position_metres, turning_zone)
         # Estimate arrival times at the conflict zone.
         moto_arrival = _arrival_time_to_zone(moto, conflict_zone)
-        veh_arrival = _arrival_time_to_zone(veh, conflict_zone)
+        veh_arrival = _vehicle_arrival_via_turn(veh, turning_zone, conflict_zone)
 
         inputs["vehicle_in_turning_zone"] = veh_in_turning
         inputs["motorcycle_arrival_conflict_s"] = round(moto_arrival, 2) if moto_arrival is not None else None

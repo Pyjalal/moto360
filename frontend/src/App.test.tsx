@@ -1,4 +1,4 @@
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { App } from './App'
 
@@ -19,57 +19,110 @@ class MockWebSocket {
 
 vi.stubGlobal('WebSocket', MockWebSocket)
 
+// The app shell probes the backend health endpoint. Unless a test says otherwise, the backend is down.
+const fetchMock = vi.fn(async (): Promise<unknown> => {
+  throw new TypeError('Failed to fetch')
+})
+vi.stubGlobal('fetch', fetchMock)
+
+const renderAt = (path: string) => {
+  window.history.pushState({}, '', path)
+  return render(<App />)
+}
+
 test('each non-live workspace route shows unavailable state', () => {
   for (const [path, name] of [['/safety-lab', 'Safety Lab'], ['/insights', 'Insights']] as const) {
-    window.history.pushState({}, '', path)
-    const view = render(<App />)
+    const view = renderAt(path)
     expect(screen.getByRole('heading', { name })).toBeTruthy()
-    expect(screen.getByText('SYSTEM UNAVAILABLE')).toBeTruthy()
+    expect(within(screen.getByRole('main')).getByText('SYSTEM UNAVAILABLE')).toBeTruthy()
     view.unmount()
   }
 })
 
 test('connectivity route renders the connectivity dashboard', () => {
-  window.history.pushState({}, '', '/connectivity')
-  const view = render(<App />)
+  const view = renderAt('/connectivity')
   expect(screen.getByRole('heading', { name: 'Connectivity' })).toBeTruthy()
   view.unmount()
 })
 
-test('roadside display route renders full-screen display', () => {
-  window.history.pushState({}, '', '/roadside-display')
-  const view = render(<App />)
+test('roadside display route renders full-screen display without the app shell', () => {
+  const view = renderAt('/roadside-display')
   expect(screen.getByLabelText('Roadside warning display')).toBeTruthy()
+  expect(screen.queryByRole('navigation', { name: 'Workspaces' })).toBeNull()
   view.unmount()
 })
 
 test('incidents route renders operator workflow', () => {
-  window.history.pushState({}, '', '/incidents')
-  const view = render(<App />)
+  const view = renderAt('/incidents')
   expect(screen.getByRole('heading', { name: 'Operator Workflow' })).toBeTruthy()
   view.unmount()
 })
 
 test('live intelligence route shows the vision controls and initial unavailable state', () => {
-  window.history.pushState({}, '', '/')
-  const view = render(<App />)
+  const view = renderAt('/')
   expect(screen.getByRole('heading', { name: 'Live Intelligence' })).toBeTruthy()
-  expect(screen.getAllByText('SYSTEM UNAVAILABLE').length).toBeGreaterThanOrEqual(1)
+  expect(within(screen.getByRole('main')).getAllByText('SYSTEM UNAVAILABLE').length).toBeGreaterThanOrEqual(1)
   expect(screen.getByLabelText('Video source (MP4 path or RTSP URL)')).toBeTruthy()
   view.unmount()
 })
 
 test('sites route shows the junction studio calibration controls', () => {
-  window.history.pushState({}, '', '/sites')
-  const view = render(<App />)
+  const view = renderAt('/sites')
   expect(screen.getByRole('heading', { name: 'Sites' })).toBeTruthy()
   expect(screen.getByRole('heading', { name: 'Calibration' })).toBeTruthy()
   view.unmount()
 })
 
 test('live intelligence route shows page not found for unknown paths', () => {
-  window.history.pushState({}, '', '/unknown')
-  const view = render(<App />)
+  const view = renderAt('/unknown')
   expect(screen.getByRole('heading', { name: 'Page not found' })).toBeTruthy()
+  view.unmount()
+})
+
+test('navigation highlights the active workspace', () => {
+  const routes = [
+    ['/', 'Live Intelligence'],
+    ['/sites', 'Sites'],
+    ['/safety-lab', 'Safety Lab'],
+    ['/insights', 'Insights'],
+    ['/connectivity', 'Connectivity'],
+    ['/incidents', 'Operator Workflow'],
+  ] as const
+  for (const [path, name] of routes) {
+    const view = renderAt(path)
+    const nav = screen.getByRole('navigation', { name: path === '/incidents' ? 'Tools' : 'Workspaces' })
+    const current = within(nav).getAllByRole('link', { current: 'page' })
+    expect(current).toHaveLength(1)
+    expect(current[0].textContent).toContain(name)
+    view.unmount()
+  }
+})
+
+test('system status pill is present on every workspace route', () => {
+  for (const path of ['/', '/sites', '/safety-lab', '/insights', '/connectivity', '/incidents']) {
+    const view = renderAt(path)
+    expect(screen.getByLabelText('Backend status')).toBeTruthy()
+    view.unmount()
+  }
+})
+
+test('system status pill fails visible as SYSTEM UNAVAILABLE when the backend is unreachable', async () => {
+  const view = renderAt('/safety-lab')
+  const pill = screen.getByLabelText('Backend status')
+  await waitFor(() => {
+    expect(within(pill).getByText('SYSTEM UNAVAILABLE')).toBeTruthy()
+  })
+  expect(within(pill).queryByText('ONLINE')).toBeNull()
+  view.unmount()
+})
+
+test('system status pill shows ONLINE when the backend health check passes', async () => {
+  fetchMock.mockImplementationOnce(async () => ({ ok: true, json: async () => ({ status: 'ok' }) }))
+  const view = renderAt('/sites')
+  const pill = screen.getByLabelText('Backend status')
+  await waitFor(() => {
+    expect(within(pill).getByText('ONLINE')).toBeTruthy()
+  })
+  expect(within(pill).queryByText('SYSTEM UNAVAILABLE')).toBeNull()
   view.unmount()
 })

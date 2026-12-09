@@ -52,6 +52,25 @@ test('shows empty state when no incidents', async () => {
   })
 })
 
+test('shows a loading state while incidents are being fetched', () => {
+  vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+  render(<OperatorWorkflow />)
+  expect(screen.getByText('Loading incidents...')).toBeTruthy()
+})
+
+test('fails visible as unavailable when incidents cannot be loaded', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => {
+    throw new TypeError('Failed to fetch')
+  }))
+  render(<OperatorWorkflow />)
+  await waitFor(() => {
+    expect(screen.getByText('SYSTEM UNAVAILABLE')).toBeTruthy()
+    expect(screen.getByText(/could not be loaded/)).toBeTruthy()
+  })
+  // An unreachable backend must not look like an empty incident list.
+  expect(screen.queryByText('No incidents in this view.')).toBeNull()
+})
+
 test('renders incident cards from API', async () => {
   mockFetchImpl({
     '/incidents?state=open': [SAMPLE_INCIDENT],

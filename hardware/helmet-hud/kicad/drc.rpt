@@ -1,0 +1,24 @@
+** Drc report for helmet-hud.kicad_pcb **
+** Created on 2026-12-09T18:00:19 **
+** Report includes: Errors, Warnings, Exclusions **
+
+** Found 2 DRC violations **
+[lib_footprint_mismatch]: Footprint 'ESP32-C3-MINI-1' does not match copy in library 'hud'
+    Local override; warning
+    @(147.0500 mm, 110.0000 mm): Footprint U1
+[lib_footprint_mismatch]: Footprint 'USB_C_Receptacle_HRO_TYPE-C-31-M-12' does not match copy in library 'Connector_USB'
+    Local override; warning
+    @(103.1500 mm, 110.0000 mm): Footprint J1
+
+** Found 0 unconnected pads **
+
+** Found 0 Footprint errors **
+
+** Ignored checks **
+    - Footprint has no courtyard defined
+    - Track endpoint not centered on via
+    - Tuning profile track geometries
+    - Footprint doesn't match symbol's footprint filters
+    - Footprint component type doesn't match footprint pads
+
+** End of Report **

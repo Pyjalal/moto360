@@ -19,6 +19,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from calibration import (
@@ -61,6 +62,15 @@ from warning import (
 )
 
 app = FastAPI(title="MOTO360 API")
+# The Vite dev server (port 5173) calls this API from another origin. Without CORS
+# headers the browser blocks every request and the UI shows SYSTEM UNAVAILABLE.
+# Loopback and private-LAN origins only (the iPad on the same hotspot); there is still no authentication.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$",
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 DB_PATH = Path(os.environ.get("MOTO360_DB", "moto360.sqlite3"))
 
 
@@ -411,38 +421,42 @@ def _observations_to_snapshots(
             continue
         center_px = ((bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2)
         pos_metres = calibration.pixel_to_metres(center_px[0], center_px[1])
-        # Estimate velocity from the last two observations.
+        # Velocity from a least-squares fit over the recent observations of this
+        # track (two-point differences amplify detection jitter into false forecasts).
         vx, vy = 0.0, 0.0
-        if len(obs_list) >= 2:
-            prev = obs_list[-2]
-            prev_bbox = prev.get("bbox_px", [0, 0, 0, 0])
-            if len(prev_bbox) >= 4:
-                prev_center = ((prev_bbox[0] + prev_bbox[2]) / 2, (prev_bbox[1] + prev_bbox[3]) / 2)
-                prev_metres = calibration.pixel_to_metres(prev_center[0], prev_center[1])
-                try:
-                    t1 = datetime.fromisoformat(prev.get("observed_at", "")).timestamp()
-                    t2 = datetime.fromisoformat(latest.get("observed_at", "")).timestamp()
-                    dt = t2 - t1
-                    if dt > 0:
-                        vx = (pos_metres[0] - prev_metres[0]) / dt
-                        vy = (pos_metres[1] - prev_metres[1]) / dt
-                except (ValueError, OSError):
-                    pass
-    observed_epoch = 0.0
-    try:
-        observed_epoch = datetime.fromisoformat(latest.get("observed_at", "")).timestamp()
-    except (ValueError, OSError):
-        observed_epoch = time.time()
-    snapshots.append(
-        TrackSnapshot(
-            track_id=tid,
-            cls=latest.get("class", "vehicle"),
-            position_metres=pos_metres,
-            velocity_metres_s=(vx, vy),
-            observed_at=observed_epoch,
-            confidence=float(latest.get("confidence", 0.0)),
+        samples: list[tuple[float, float, float]] = []
+        for obs in obs_list[-8:]:
+            box = obs.get("bbox_px", [0, 0, 0, 0])
+            if len(box) < 4:
+                continue
+            try:
+                ts = datetime.fromisoformat(obs.get("observed_at", "")).timestamp()
+            except (ValueError, OSError):
+                continue
+            mx, my = calibration.pixel_to_metres((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+            samples.append((ts, mx, my))
+        if len(samples) >= 2:
+            t_mean = sum(s[0] for s in samples) / len(samples)
+            den = sum((s[0] - t_mean) ** 2 for s in samples)
+            if den > 0:
+                x_mean = sum(s[1] for s in samples) / len(samples)
+                y_mean = sum(s[2] for s in samples) / len(samples)
+                vx = sum((s[0] - t_mean) * (s[1] - x_mean) for s in samples) / den
+                vy = sum((s[0] - t_mean) * (s[2] - y_mean) for s in samples) / den
+        try:
+            observed_epoch = datetime.fromisoformat(latest.get("observed_at", "")).timestamp()
+        except (ValueError, OSError):
+            observed_epoch = time.time()
+        snapshots.append(
+            TrackSnapshot(
+                track_id=tid,
+                cls=latest.get("class", "vehicle"),
+                position_metres=pos_metres,
+                velocity_metres_s=(vx, vy),
+                observed_at=observed_epoch,
+                confidence=float(latest.get("confidence", 0.0)),
+            )
         )
-    )
     return snapshots
 
 

@@ -1,0 +1,16 @@
+ERC report (2026-12-09T17:59:47, Encoding UTF8)
+Report includes: Errors, Warnings, Exclusions
+
+***** Sheet /
+[pin_to_pin]: Pins of type Unspecified and Power input are connected
+    ; warning
+    @(160.02 mm, 246.38 mm): Symbol U6 Pin 17 [PAD, Unspecified, Line]
+    @(154.94 mm, 246.38 mm): Symbol U6 Pin 3 [GND, Power input, Line]
+
+ ** ERC messages: 1  Errors 0  Warnings 1
+
+ ** Ignored checks:
+    - Global label only appears once in the schematic
+    - Four connection points are joined together
+    - SPICE model issue
+    - Assigned footprint doesn't match footprint filters
