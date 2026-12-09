@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react'
+import { PageHeader } from './PageHeader'
+import { StatePanel } from './StatePanel'
+import { describeError } from './api'
 
 interface IncidentEvent {
   id: number
@@ -40,6 +43,7 @@ export function OperatorWorkflow() {
   const [selected, setSelected] = useState<Incident | null>(null)
   const [filter, setFilter] = useState<'open' | 'closed' | 'all'>('open')
   const [loading, setLoading] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [actorName, setActorName] = useState('')
 
@@ -52,8 +56,10 @@ export function OperatorWorkflow() {
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
       const data: Incident[] = await resp.json()
       setIncidents(data)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load incidents')
+      setLoadFailed(false)
+    } catch {
+      // Fail visible: an unreachable backend is not an empty incident list.
+      setLoadFailed(true)
     } finally {
       setLoading(false)
     }
@@ -90,7 +96,7 @@ export function OperatorWorkflow() {
       setSelected(data)
       await fetchIncidents()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Operation failed')
+      setError(describeError(e, 'Operation failed'))
     }
   }
 
@@ -111,9 +117,7 @@ export function OperatorWorkflow() {
 
   return (
     <>
-      <p className="eyebrow">Workspace</p>
-      <h1>Operator Workflow</h1>
-      <p>Review warnings, classify incidents, assign owners and close with outcome.</p>
+      <PageHeader code="M01 · Operator incident response" title="Operator Workflow" description="Review warnings, classify incidents, assign owners and close with outcome." />
       <p className="operator-note">
         The roadside caution never waits on operator action. This is a post-hoc review tool.
       </p>
@@ -122,45 +126,60 @@ export function OperatorWorkflow() {
         <label>Actor name <input type="text" value={actorName} onChange={(e) => setActorName(e.target.value)} placeholder="your name" /></label>
         <div className="filter-buttons">
           {(['open', 'closed', 'all'] as const).map((f) => (
-            <button key={f} className={filter === f ? 'active' : ''} onClick={() => setFilter(f)}>
+            <button key={f} className={`btn ${filter === f ? 'active' : ''}`} onClick={() => setFilter(f)}>
               {f === 'open' ? 'Open' : f === 'closed' ? 'Closed' : 'All'}
             </button>
           ))}
-          <button onClick={fetchIncidents} disabled={loading}>Refresh</button>
+          <button className="btn" onClick={fetchIncidents} disabled={loading}>{loading ? 'Refreshing...' : 'Refresh'}</button>
         </div>
       </div>
 
-      {error && <p className="vision-error">{error}</p>}
+      {error && <p className="vision-error" role="alert">{error}</p>}
 
       <div className="incident-layout">
         <section className="incident-list" aria-label="Incident list">
-          {incidents.length === 0 && !loading && <p className="calib-hint">No incidents in this view.</p>}
-          {incidents.map((inc) => (
-            <button
-              key={inc.incident_id}
-              className={`incident-card ${selected?.incident_id === inc.incident_id ? 'selected' : ''}`}
-              onClick={() => refreshSelected(inc.incident_id)}
-            >
-              <div className="incident-card-header">
-                <span className={`risk-badge risk-${inc.risk_level}`}>{riskLabel(inc.risk_level)}</span>
-                <span className="incident-state">{inc.state}</span>
-              </div>
-              <div className="incident-card-body">
-                <span>{inc.junction_id} / {inc.camera_id}</span>
-                {inc.classification && <span className="incident-classification">{inc.classification}</span>}
-                {inc.owner && <span>Owner: {inc.owner}</span>}
-              </div>
-              <div className="incident-card-footer">
-                <span>ACK: {inc.ack_status}</span>
-                <span className="incident-time">{new Date(inc.created_at).toLocaleTimeString()}</span>
-              </div>
-            </button>
-          ))}
+          {loadFailed ? (
+            <StatePanel
+              kind="unavailable"
+              compact
+              description="Incidents could not be loaded. The backend is unreachable."
+              action={<button className="btn btn-small" onClick={fetchIncidents}>Retry</button>}
+            />
+          ) : loading && incidents.length === 0 ? (
+            <StatePanel kind="loading" title="Loading incidents..." compact />
+          ) : incidents.length === 0 ? (
+            <StatePanel kind="empty" title="No incidents in this view." compact description="Warnings reviewed by an operator appear here." />
+          ) : (
+            <>
+              {loading && <p className="incident-updating" role="status">Updating...</p>}
+              {incidents.map((inc) => (
+                <button
+                  key={inc.incident_id}
+                  className={`incident-card ${selected?.incident_id === inc.incident_id ? 'selected' : ''}`}
+                  onClick={() => refreshSelected(inc.incident_id)}
+                >
+                  <div className="incident-card-header">
+                    <span className={`risk-badge risk-${inc.risk_level}`}>{riskLabel(inc.risk_level)}</span>
+                    <span className="incident-state">{inc.state}</span>
+                  </div>
+                  <div className="incident-card-body">
+                    <span>{inc.junction_id} / {inc.camera_id}</span>
+                    {inc.classification && <span className="incident-classification">{inc.classification}</span>}
+                    {inc.owner && <span>Owner: {inc.owner}</span>}
+                  </div>
+                  <div className="incident-card-footer">
+                    <span>ACK: {inc.ack_status}</span>
+                    <span className="incident-time">{new Date(inc.created_at).toLocaleTimeString()}</span>
+                  </div>
+                </button>
+              ))}
+            </>
+          )}
         </section>
 
         <section className="incident-detail" aria-label="Incident detail">
           {!selected ? (
-            <p className="calib-hint">Select an incident to review.</p>
+            <StatePanel kind="empty" title="Select an incident to review." compact description="Choose an incident from the list to see its reasons, classification and audit trail." />
           ) : (
             <IncidentDetailPanel
               incident={selected}
@@ -231,7 +250,7 @@ function IncidentDetailPanel({
               {CLASSIFICATIONS.map((c) => (
                 <button
                   key={c.value}
-                  className={incident.classification === c.value ? 'active' : ''}
+                  className={incident.classification === c.value ? 'btn active' : 'btn'}
                   onClick={() => onClassify(incident.incident_id, c.value)}
                 >
                   {c.label}
@@ -244,7 +263,7 @@ function IncidentDetailPanel({
             <h3>Assign owner</h3>
             <div className="inline-form">
               <input type="text" value={ownerInput} onChange={(e) => setOwnerInput(e.target.value)} placeholder="owner name" />
-              <button onClick={() => ownerInput && onAssign(incident.incident_id, ownerInput)} disabled={!ownerInput}>Assign</button>
+              <button onClick={() => ownerInput && onAssign(incident.incident_id, ownerInput)} disabled={!ownerInput} className="btn">Assign</button>
             </div>
           </div>
 
@@ -252,7 +271,7 @@ function IncidentDetailPanel({
             <h3>Record action</h3>
             <div className="inline-form">
               <input type="text" value={actionInput} onChange={(e) => setActionInput(e.target.value)} placeholder="describe the action taken" />
-              <button onClick={() => actionInput && onAction(incident.incident_id, actionInput)} disabled={!actionInput}>Add</button>
+              <button onClick={() => actionInput && onAction(incident.incident_id, actionInput)} disabled={!actionInput} className="btn">Add</button>
             </div>
           </div>
 
@@ -260,7 +279,7 @@ function IncidentDetailPanel({
             <h3>Close incident</h3>
             <div className="inline-form">
               <input type="text" value={outcomeInput} onChange={(e) => setOutcomeInput(e.target.value)} placeholder="outcome summary" />
-              <button onClick={() => outcomeInput && onClose(incident.incident_id, outcomeInput)} disabled={!outcomeInput} className="btn-close">Close</button>
+              <button onClick={() => outcomeInput && onClose(incident.incident_id, outcomeInput)} disabled={!outcomeInput} className="btn btn-close">Close</button>
             </div>
           </div>
         </>
