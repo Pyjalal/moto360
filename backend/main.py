@@ -11,7 +11,6 @@ from uuid import uuid4
 
 import cv2
 import numpy as np
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi import (
     FastAPI,
     HTTPException,
@@ -20,6 +19,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from calibration import (

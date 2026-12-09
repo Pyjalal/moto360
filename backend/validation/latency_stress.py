@@ -23,7 +23,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -108,7 +108,7 @@ def trigger_to_ack(poll_ms, n, rng):
                     w = c.get(BASE + "/warning/current").json()
                     if w and w["event_id"] != last:
                         last = w["event_id"]
-                        c.post(BASE + "/warning/ack", json={"event_id": last, "rendered_at": datetime.now(timezone.utc).isoformat()})
+                        c.post(BASE + "/warning/ack", json={"event_id": last, "rendered_at": datetime.now(UTC).isoformat()})
                         seen[last] = time.perf_counter()
                         got.set()
                 except httpx.HTTPError:

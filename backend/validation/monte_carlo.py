@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from prediction import TrackSnapshot, TransparentPredictor  # noqa: E402
+from prediction import TrackSnapshot, TransparentPredictor
 
 CONFLICT_ZONE = [(9, 9), (11, 9), (11, 11), (9, 11)]
 TURNING_ZONE = [(8, 7), (12, 7), (12, 9), (8, 9)]
