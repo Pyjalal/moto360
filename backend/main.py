@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import cv2
 import numpy as np
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi import (
     FastAPI,
     HTTPException,
@@ -61,6 +62,15 @@ from warning import (
 )
 
 app = FastAPI(title="MOTO360 API")
+# The Vite dev server (port 5173) calls this API from another origin. Without CORS
+# headers the browser blocks every request and the UI shows SYSTEM UNAVAILABLE.
+# Loopback and private-LAN origins only (the iPad on the same hotspot); there is still no authentication.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$",
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 DB_PATH = Path(os.environ.get("MOTO360_DB", "moto360.sqlite3"))
 
 
