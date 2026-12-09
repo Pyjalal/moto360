@@ -1,0 +1,8 @@
+{
+  "name": "moto360-helmet-companion",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}
