@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { PageHeader } from './PageHeader'
+import { StatePanel } from './StatePanel'
+import { describeError } from './api'
 
 interface CalibPoint {
   pixel_u: number
@@ -25,6 +28,7 @@ interface JunctionConfig {
 }
 
 const API_BASE = import.meta.env.DEV ? 'http://localhost:8000' : ''
+const FRAME_TIMEOUT_MS = 8000
 const EMPTY_CONFIG: JunctionConfig = {
   junction_id: 'MY-001',
   camera_id: 'CAM 01',
@@ -36,33 +40,39 @@ const EMPTY_CONFIG: JunctionConfig = {
   conflict_zone: null,
 }
 
+// Zone outline colours on the calibration frame. Deliberately no green.
+const ZONE_COLOURS = { lane: '#4f9be8', approach: '#9b8cf0', turning: '#f0a030', conflict: '#ff4d4d', point: '#ffb84d' }
+
+type FrameState = 'loading' | 'live' | 'unavailable'
+type BusyAction = 'calibrate' | 'preset' | 'save' | null
+
 export function JunctionStudio() {
   const [config, setConfig] = useState<JunctionConfig>(EMPTY_CONFIG)
   const [calibPoints, setCalibPoints] = useState<CalibPoint[]>([])
   const [metreX, setMetreX] = useState('0')
   const [metreY, setMetreY] = useState('0')
-  const [imageUrl, setImageUrl] = useState<string | null>(null)
+  const [frameState, setFrameState] = useState<FrameState>('loading')
+  const [frameUrl, setFrameUrl] = useState<string | null>(null)
+  const [frameSize, setFrameSize] = useState<{ width: number; height: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
+  const [busy, setBusy] = useState<BusyAction>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
-
-  useEffect(() => {
-    drawCanvas()
-  }, [calibPoints, config])
+  const frameTimerRef = useRef<number | undefined>(undefined)
 
   const drawCanvas = () => {
     const canvas = canvasRef.current
     const img = imgRef.current
-    if (!canvas || !img) return
+    if (!canvas || !img || !img.naturalWidth) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
-    canvas.width = img.naturalWidth || 640
-    canvas.height = img.naturalHeight || 480
+    canvas.width = img.naturalWidth
+    canvas.height = img.naturalHeight
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
     // Draw calibration points
     calibPoints.forEach((p, i) => {
-      ctx.fillStyle = '#26675a'
+      ctx.fillStyle = ZONE_COLOURS.point
       ctx.beginPath()
       ctx.arc(p.pixel_u, p.pixel_v, 5, 0, Math.PI * 2)
       ctx.fill()
@@ -83,11 +93,33 @@ export function JunctionStudio() {
       ctx.closePath()
       ctx.stroke()
     }
-    config.lanes.forEach((z) => drawZone(z, '#5a8'))
-    config.approach_paths.forEach((z) => drawZone(z, '#58a'))
-    drawZone(config.turning_zone, '#a50')
-    drawZone(config.conflict_zone, '#a00')
+    config.lanes.forEach((z) => drawZone(z, ZONE_COLOURS.lane))
+    config.approach_paths.forEach((z) => drawZone(z, ZONE_COLOURS.approach))
+    drawZone(config.turning_zone, ZONE_COLOURS.turning)
+    drawZone(config.conflict_zone, ZONE_COLOURS.conflict)
   }
+
+  useEffect(() => {
+    drawCanvas()
+  }, [calibPoints, config])
+
+  // The canvas overlay only mounts once a frame is live, so redraw as soon as it appears.
+  useEffect(() => {
+    if (frameState === 'live') drawCanvas()
+  }, [frameState])
+
+  // Request the latest frame from the vision pipeline once on load; "Refresh frame" repeats it.
+  const requestFrame = useCallback(() => {
+    window.clearTimeout(frameTimerRef.current)
+    setFrameState('loading')
+    setFrameUrl(`${API_BASE}/vision/stream?t=${Date.now()}`)
+    frameTimerRef.current = window.setTimeout(() => setFrameState('unavailable'), FRAME_TIMEOUT_MS)
+  }, [])
+
+  useEffect(() => {
+    requestFrame()
+    return () => window.clearTimeout(frameTimerRef.current)
+  }, [requestFrame])
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current
@@ -108,6 +140,7 @@ export function JunctionStudio() {
       return
     }
     setError(null)
+    setBusy('calibrate')
     try {
       const resp = await fetch(`${API_BASE}/junction/calibrate`, {
         method: 'POST',
@@ -118,25 +151,31 @@ export function JunctionStudio() {
       const data = await resp.json()
       setConfig({ ...config, calibration: data })
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Calibration failed')
+      setError(describeError(e, 'Calibration failed'))
+    } finally {
+      setBusy(null)
     }
   }
 
   const loadPreset = async () => {
     setError(null)
+    setBusy('preset')
     try {
       const resp = await fetch(`${API_BASE}/junction/preset`)
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
       const data = await resp.json()
       setConfig(data)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load preset')
+      setError(describeError(e, 'Failed to load preset'))
+    } finally {
+      setBusy(null)
     }
   }
 
   const save = async () => {
     setError(null)
     setSaved(false)
+    setBusy('save')
     try {
       const body = {
         junction_id: config.junction_id,
@@ -158,17 +197,19 @@ export function JunctionStudio() {
       setConfig(data)
       setSaved(true)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to save')
+      setError(describeError(e, 'Failed to save'))
+    } finally {
+      setBusy(null)
     }
   }
 
+  const frameHint = 'Start the vision pipeline on the Live Intelligence page, then refresh to load the latest frame for calibration.'
+
   return (
     <>
-      <p className="eyebrow">Workspace</p>
-      <h1>Sites</h1>
-      <p>Prepare camera coverage and junction calibration.</p>
+      <PageHeader code="Workspace 02 · M03" title="Sites" description="Prepare camera coverage and junction calibration." />
 
-      <section className="calib-controls">
+      <section className="panel calib-controls" aria-label="Calibration">
         <h2>Calibration</h2>
         <div className="calib-row">
           <label>Junction ID <input value={config.junction_id} onChange={(e) => setConfig({ ...config, junction_id: e.target.value })} /></label>
@@ -180,47 +221,78 @@ export function JunctionStudio() {
           <span className="calib-hint">Click on the frame to place a point at the entered metres.</span>
         </div>
         <div className="calib-buttons">
-          <button onClick={calibrate} disabled={calibPoints.length < 4}>Calibrate</button>
-          <button onClick={loadPreset}>Load T-junction preset</button>
-          <button onClick={() => setCalibPoints([])}>Clear points</button>
-          <button onClick={save} className="btn-save">Save junction</button>
+          <button className="btn" onClick={calibrate} disabled={calibPoints.length < 4 || busy !== null}>
+            {busy === 'calibrate' ? 'Calibrating...' : 'Calibrate'}
+          </button>
+          <button className="btn" onClick={loadPreset} disabled={busy !== null}>
+            {busy === 'preset' ? 'Loading...' : 'Load T-junction preset'}
+          </button>
+          <button className="btn" onClick={() => setCalibPoints([])} disabled={calibPoints.length === 0}>Clear points</button>
+          <button onClick={save} disabled={busy !== null} className="btn btn-save">
+            {busy === 'save' ? 'Saving...' : 'Save junction'}
+          </button>
         </div>
         {config.calibration && (
-          <p className="calib-result">
-            Reprojection error: {config.calibration.reprojection_error} m
-          </p>
+          <p className="calib-result">Reprojection error: {config.calibration.reprojection_error} m</p>
         )}
         {saved && <p className="calib-result">Junction saved.</p>}
-        {error && <p className="vision-error">{error}</p>}
+        {error && <p className="vision-error" role="alert">{error}</p>}
       </section>
 
-      <section className="calib-canvas-section">
-        <h2>Frame</h2>
-        <p className="calib-hint">Start the vision pipeline on the Live Intelligence page, then the latest frame appears here for calibration.</p>
-        <div className="calib-canvas-wrapper">
+      <section className="panel calib-canvas-section" aria-label="Calibration frame">
+        <div className="panel-header">
+          <h2>Frame</h2>
+          <button className="btn btn-small" onClick={requestFrame} disabled={frameState === 'loading'}>
+            {frameState === 'loading' ? 'Loading frame...' : 'Refresh frame'}
+          </button>
+        </div>
+        <div
+          className={`calib-canvas-wrapper${frameState === 'live' ? ' has-frame' : ''}`}
+          style={frameSize ? { aspectRatio: `${frameSize.width} / ${frameSize.height}` } : undefined}
+        >
           <img
             ref={imgRef}
-            src={imageUrl ?? undefined}
+            className={frameState === 'live' ? undefined : 'is-hidden'}
+            src={frameUrl ?? undefined}
             alt="Calibration frame"
-            style={{ display: imageUrl ? 'block' : 'none' }}
-            onLoad={() => { setImageUrl(`${API_BASE}/vision/stream`); drawCanvas() }}
+            onLoad={() => {
+              const img = imgRef.current
+              window.clearTimeout(frameTimerRef.current)
+              setFrameState('live')
+              if (img) setFrameSize({ width: img.naturalWidth, height: img.naturalHeight })
+              drawCanvas()
+            }}
+            onError={() => {
+              window.clearTimeout(frameTimerRef.current)
+              setFrameState('unavailable')
+              setFrameSize(null)
+            }}
           />
-          <canvas ref={canvasRef} onClick={handleCanvasClick} />
+          {frameState === 'live' && <canvas ref={canvasRef} onClick={handleCanvasClick} aria-label="Calibration frame overlay" />}
+          {frameState === 'loading' && <StatePanel kind="loading" title="Loading latest frame…" compact description={frameHint} />}
+          {frameState === 'unavailable' && (
+            <StatePanel kind="unavailable" title="Frame unavailable" compact description={`${frameHint} The vision pipeline returned no frame.`} action={<button className="btn btn-small" onClick={requestFrame}>Retry</button>} />
+          )}
         </div>
+        <p className="calib-hint">{frameHint}</p>
       </section>
 
-      <section className="calib-points-list">
+      <section className="panel calib-points-list" aria-label="Calibration points">
         <h2>Points ({calibPoints.length})</h2>
-        <ol>
-          {calibPoints.map((p, i) => (
-            <li key={i}>
-              pixel ({p.pixel_u.toFixed(0)}, {p.pixel_v.toFixed(0)}) → metres ({p.metre_x}, {p.metre_y})
-            </li>
-          ))}
-        </ol>
+        {calibPoints.length === 0 ? (
+          <StatePanel kind="empty" title="No calibration points yet" compact description="At least 4 points are needed. Click on the frame to place the first one." />
+        ) : (
+          <ol>
+            {calibPoints.map((p, i) => (
+              <li key={i}>
+                pixel ({p.pixel_u.toFixed(0)}, {p.pixel_v.toFixed(0)}) → metres ({p.metre_x}, {p.metre_y})
+              </li>
+            ))}
+          </ol>
+        )}
       </section>
 
-      <section className="notice" aria-label="System status">
+      <section className="notice notice-unavailable" aria-label="System status">
         <strong>SYSTEM UNAVAILABLE</strong>
         <p>Calibration and lane zones are not yet linked to the prediction engine.</p>
       </section>
