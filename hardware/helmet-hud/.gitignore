@@ -1,0 +1,8 @@
+# KiCad local state and locks
+*.kicad_prl
+~*.lck
+*-backups/
+fp-info-cache
+# Blender backups
+*.blend1
+__pycache__/
