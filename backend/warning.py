@@ -38,6 +38,10 @@ DB_PATH = Path(os.environ.get("MOTO360_DB", "moto360.sqlite3"))
 def _connect() -> sqlite3.Connection:
     db = sqlite3.connect(DB_PATH, timeout=10)
     db.row_factory = sqlite3.Row
+    # Write-ahead log: readers (display polls) no longer block the writer, and a
+    # commit no longer waits for a full fsync. Measured in validation/latency_stress.py.
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA synchronous=NORMAL")
     db.execute(
         "CREATE TABLE IF NOT EXISTS warnings ("
         "event_id TEXT NOT NULL UNIQUE, "
