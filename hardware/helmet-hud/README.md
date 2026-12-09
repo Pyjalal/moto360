@@ -36,9 +36,10 @@ There is no green or "safe" state. One side button acknowledges or powers the un
 |---|---|
 | `kicad/` | KiCad 10 project: schematic, 2-layer PCB, project libraries, `fab/` outputs, ERC and DRC reports |
 | `casing/` | `hud_casing.scad` (main unit) and `hud_pod.scad` (optics pod), with STLs |
-| `blender/` | `build_hud_revb.py` builds the revision B product model (`helmet-hud-revB.blend`) and renders `renders/hud-*.png`. The older `build_product_model.py`, `helmet-hud.blend` and `renders/product-*.png` came from the ChatGPT desktop app and are not the reference |
+| `blender/` | `build_hud_revb.py` (with `revb_detail.py`) builds the revision B product model (`helmet-hud-revB.blend`) and renders `renders/hud-*.png`. The older `build_product_model.py`, `helmet-hud.blend` and `renders/product-*.png` came from the ChatGPT desktop app and are not the reference |
 | `renders/` | Board, casing, pod and product images |
 | `datasheet-notes/` | Part-by-part datasheet and footprint verification |
+| `firmware/` | ESP32-C3 firmware (PlatformIO) and `PROTOCOL.md`, the Bluetooth LE protocol. Builds, 28 host tests pass, never run on hardware |
 | `tools/` | Generators: `parts.py`, `gen_sch.py`, `placement.py`, `gen_pcb.py`, `router.py`, `gen_bom.py` |
 
 ## Board
@@ -120,4 +121,4 @@ The product model: `blender -b --python blender/build_hud_revb.py -- --render`. 
 
 ## Bluetooth message (draft, local to this hardware)
 
-One notify characteristic, 8 bytes: `state` (0 monitor, 1 caution, 2 unavailable), `side` (0 none, 1 left, 2 right, 3 ahead), `ttl_ms` (uint16), `seq` (uint16), `flags`, `crc8`. The phone sends a heartbeat at least once a second. No firmware or phone app exists yet. This is not a shared contract and nothing in `docs/contracts/` depends on it.
+One notify characteristic, 8 bytes: `state` (0 monitor, 1 caution, 2 unavailable), `side` (0 none, 1 left, 2 right, 3 ahead), `ttl_ms` (uint16), `seq` (uint16), `flags`, `crc8`. The phone sends a heartbeat at least once a second. Firmware is in `firmware/` and the phone relay app in `/companion`; neither has been run against real hardware. The authoritative protocol is `firmware/PROTOCOL.md`. This is not a shared contract and nothing in `docs/contracts/` depends on it.
