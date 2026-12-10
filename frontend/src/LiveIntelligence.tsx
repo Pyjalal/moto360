@@ -45,7 +45,7 @@ const IDLE_PREDICTION: Prediction = {
 const NO_DECISION: Prediction = { state: 'unavailable', reasons: ['No decision received from the backend'], inputs: {} }
 const NO_PIPELINE_REASON = 'No pipeline status received from the backend'
 
-const API_BASE = import.meta.env.DEV ? 'http://localhost:8000' : ''
+const API_BASE = import.meta.env.DEV ? `${window.location.protocol}//${window.location.hostname}:8000` : ''
 const STATUS_POLL_MS = 500
 const CONNECT_TIMEOUT_MS = 5000
 const RECONNECT_DELAY_MS = 2000
@@ -81,7 +81,7 @@ export function LiveIntelligence() {
     let disposed = false
     let reconnectTimer: number | undefined
     let openTimer: number | undefined
-    const wsUrl = import.meta.env.DEV ? 'ws://localhost:8000/ws' : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`
+    const wsUrl = import.meta.env.DEV ? `ws://${window.location.hostname}:8000/ws` : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`
 
     const connect = () => {
       if (disposed) return
@@ -203,6 +203,12 @@ export function LiveIntelligence() {
   return (
     <>
       <PageHeader code="Workspace 01 · M01 + M02" title="Live Intelligence" description="Monitor camera observations and conflict decisions." />
+
+      {typeof prediction.inputs.source === 'string' && prediction.inputs.source.startsWith('synthetic') && (
+        <p className="notice notice-caution" role="note">
+          <strong>Synthetic source.</strong> This decision is driven by a simulated scenario from the <a href="/live-demo">Live Demo</a>, not by a camera.
+        </p>
+      )}
 
       <section className={`decision decision-${decisionTone}`} aria-label="Decision state" id="live-decision">
         <div className="decision-main">

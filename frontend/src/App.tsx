@@ -8,6 +8,7 @@ import { SystemStatusPill } from './SystemStatus'
 import { ScenarioLab } from './ScenarioLab'
 import { PerformanceLab } from './PerformanceLab'
 import { JudgeChallenge } from './JudgeChallenge'
+import { LiveDemo } from './LiveDemo'
 
 const workspaces = [
   { path: '/', code: 'Workspace 01 · M01 + M02', name: 'Live Intelligence', description: 'Monitor camera observations and conflict decisions.' },
@@ -19,6 +20,7 @@ const workspaces = [
 
 /** Secondary routes that belong to a workspace but are not one of the five workspaces. */
 const tools = [
+  { path: '/live-demo', name: 'Live Demo' },
   { path: '/operator-workflow', name: 'Operator Workflow' },
   { path: '/roadside-display', name: 'Roadside Display' },
 ]
@@ -81,7 +83,7 @@ export function App() {
 
       <main className="content">
         {(workspace || isIncidents) && <JudgeChallenge path={path} />}
-        {isIncidents ? <OperatorWorkflow /> : workspace ? (
+        {path === '/live-demo' ? <LiveDemo /> : isIncidents ? <OperatorWorkflow /> : workspace ? (
           workspace.path === '/' ? <LiveIntelligence /> : workspace.path === '/sites' ? <JunctionStudio /> : workspace.path === '/connectivity' ? <ConnectivityDashboard /> : workspace.path === '/safety-lab' ? <ScenarioLab /> : <PerformanceLab />
         ) : (
           <>

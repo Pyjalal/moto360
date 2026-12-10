@@ -113,6 +113,13 @@ def current_warning(camera_id: str | None = None) -> dict[str, Any] | None:
     return _serialize_warning(row)
 
 
+def get_warning(event_id: str) -> dict[str, Any] | None:
+    """Return one warning by id, expired or not."""
+    with closing(_connect()) as db:
+        row = db.execute("SELECT * FROM warnings WHERE event_id = ?", (event_id,)).fetchone()
+    return _serialize_warning(row) if row else None
+
+
 def acknowledge(event_id: str, rendered_at: str) -> dict[str, Any]:
     """Record a render ACK from the display."""
     ack_at = datetime.now(UTC).isoformat()

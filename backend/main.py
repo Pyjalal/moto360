@@ -20,6 +20,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from calibration import (
@@ -39,6 +40,7 @@ from connectivity import (
     list_measurements,
     measure_delivery,
 )
+from demo import DemoRunner
 from incident import (
     CLASSIFICATIONS as INCIDENT_CLASSIFICATIONS,
 )
@@ -69,6 +71,7 @@ from warning import (
     acknowledge,
     current_warning,
     deliver_warning,
+    get_warning,
     list_acks,
 )
 
@@ -452,6 +455,7 @@ def junction_readiness(req: ReadinessInput):
 
 
 predictor: Predictor = TransparentPredictor()
+demo_runner = DemoRunner(predictor)
 
 
 class PredictionInput(BaseModel):
@@ -523,6 +527,9 @@ def _observations_to_snapshots(
 
 def _current_prediction() -> dict[str, Any]:
     """Compute the current prediction decision from the live session."""
+    if demo_runner.running:
+        # A synthetic scenario is driving the same predictor; it delivers its own warnings.
+        return demo_runner.decision()
     status = session.status()
     if status["state"] == "unavailable":
         return {"state": "unavailable", "reasons": status["reasons"], "inputs": {}}
@@ -637,6 +644,21 @@ def warning_display_state(response: Response):
 @app.post("/warning/ack", status_code=201)
 def warning_ack(req: WarningAckInput):
     ack = acknowledge(req.event_id, req.rendered_at)
+    # Log the delivery on one clock (the server's): warning created -> render ACK received.
+    # Over a LAN or cellular link this includes the return trip, so it is an upper bound.
+    warning = get_warning(req.event_id)
+    if warning is not None:
+        try:
+            measure_delivery(
+                event_id=req.event_id,
+                trigger_at=warning["created_at"],
+                delivery_at=ack["acknowledged_at"],
+                expires_at=warning["expires_at"],
+                render_ack_at=ack["acknowledged_at"],
+                mode=os.environ.get("MOTO360_LINK_MODE", "local"),
+            )
+        except (ValueError, OSError):
+            pass
     return ack
 
 
@@ -849,6 +871,34 @@ def performance_report(response: Response, include_evidence: bool = False):
     return {"controlled": controlled, "recorded_transport": transport}
 
 
+# Live demo runner: synthetic encounters through the real warning path
+
+
+class DemoStartInput(BaseModel):
+    scenario_id: str = Field(min_length=1, max_length=10)
+    moto_kmh: float | None = Field(default=None, ge=20, le=110)
+    gap_s: float = Field(default=0.0, ge=-1.5, le=1.5)
+    loop: bool = True
+
+
+@app.get("/demo/state")
+def demo_state():
+    return demo_runner.state()
+
+
+@app.post("/demo/start")
+def demo_start(req: DemoStartInput):
+    try:
+        return demo_runner.start(req.scenario_id, req.moto_kmh, req.gap_s, req.loop)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/demo/stop")
+def demo_stop():
+    return demo_runner.stop()
+
+
 # Connectivity and latency measurement (M07 5G Control Centre)
 
 
@@ -887,3 +937,9 @@ def connectivity_measure(req: MeasureDeliveryInput):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return result
+
+
+# Phone companion app (helmet relay), served from the same origin as the API.
+_companion = Path(__file__).resolve().parent.parent / "companion"
+if _companion.is_dir():
+    app.mount("/companion", StaticFiles(directory=_companion, html=True), name="companion")
