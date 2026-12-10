@@ -4,6 +4,7 @@ import { PageHeader } from './PageHeader'
 import { ScenarioMap } from './ScenarioMap'
 import type { SceneResult } from './ScenarioMap'
 import { StatePanel } from './StatePanel'
+import { InterventionLab } from './InterventionLab'
 
 type Example = { scenario_id: string; description: string }
 type Stored = { event_id: string; event_type: string; sequence: number; recorded_at: string }
@@ -207,6 +208,7 @@ export function ScenarioLab() {
           <ul>{frame.decision.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
         </section>
       )}
+      <InterventionLab key={JSON.stringify(source)} source={source} tracks={scene?.tracks ?? []} />
     </>
   )
 }

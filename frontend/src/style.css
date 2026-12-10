@@ -1542,3 +1542,33 @@ label {
 .perf-digest {
   overflow-wrap: anywhere;
 }
+
+.intervention-controls {
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  margin: 1rem 0;
+}
+
+.intervention-controls legend {
+  margin-bottom: 0.75rem;
+  font-weight: 700;
+}
+
+.intervention-feasibility {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  margin-bottom: 0.75rem;
+}
+
+.intervention-playback {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 1rem;
+}
+
+.intervention-result {
+  padding-top: 1rem;
+  border-top: 1px solid var(--color-border);
+}
