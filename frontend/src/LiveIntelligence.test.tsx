@@ -45,10 +45,10 @@ const CONFLICT = {
   inputs: {},
 }
 
-const pushMessage = (payload: unknown) => {
+const pushMessage = (payload: unknown, playback?: string) => {
   const ws = MockWebSocket.instances[MockWebSocket.instances.length - 1]
   act(() => {
-    ws.onmessage?.({ data: JSON.stringify({ type: 'vision', status: RUNNING_STATUS, prediction: payload }) })
+    ws.onmessage?.({ data: JSON.stringify({ type: 'vision', status: { ...RUNNING_STATUS, playback }, prediction: payload }) })
   })
 }
 
@@ -137,4 +137,29 @@ test('continues showing fresh frames when a relevant track is lost', async () =>
   })
   expect(screen.getByAltText('Live camera feed with detection overlays')).toBeTruthy()
   expect(screen.queryByText('Initialising pipeline…')).toBeNull()
+})
+
+test('hides the Decision card while paused and restores the current decision on resume', () => {
+  render(<LiveIntelligence />)
+  const ws = MockWebSocket.instances[0]
+  act(() => {
+    ws.onopen?.()
+    ws.onmessage?.({ data: JSON.stringify({
+      type: 'vision',
+      status: {
+        ...RUNNING_STATUS, playback: 'paused', state: 'unavailable',
+        frame_fresh: false, has_frame: true, reasons: ['Playback paused'],
+      },
+      prediction: { state: 'unavailable', reasons: ['Playback paused'], inputs: {} },
+    }) })
+  })
+  const feed = within(screen.getByRole('region', { name: 'Live camera feed' }))
+  expect(feed.getByText('PAUSED')).toBeTruthy()
+  expect(feed.getByRole('img')).toBeTruthy()
+  expect(within(screen.getByRole('region', { name: 'System status' })).getByText('SYSTEM UNAVAILABLE')).toBeTruthy()
+  expect(screen.queryByLabelText('Decision state')).toBeNull()
+
+  pushMessage(CONFLICT, 'playing')
+  expect(within(decision()).getByText('CONFLICT')).toBeTruthy()
+  expect(screen.queryByText(/Dashboard view only/)).toBeNull()
 })

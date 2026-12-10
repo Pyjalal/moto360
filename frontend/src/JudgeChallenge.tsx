@@ -14,7 +14,7 @@ const steps = [
     instruction: 'Choose an authorised MP4 from Local footage or Browse MP4. Use the camera ID calibrated in Sites and open it as demonstration playback.',
   },
   {
-    name: 'Predict', path: '/', target: 'live-decision',
+    name: 'Predict', path: '/', target: 'live-decision', fallback: 'live-camera-feed',
     instruction: 'Compare the solid measured trails with the dashed forecast. Read the decision, its reasons and the marked conflict location when available.',
   },
   {

@@ -756,12 +756,6 @@ label {
   min-width: 0;
 }
 
-.decision-footnote {
-  grid-column: 1 / -1;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
 .live-grid {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
