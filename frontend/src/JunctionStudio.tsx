@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { PageHeader } from './PageHeader'
 import { StatePanel } from './StatePanel'
 import { describeError } from './api'
+import { CameraReadiness } from './CameraReadiness'
+import type { Coverage, CoveragePoint } from './CameraReadiness'
 
 interface CalibPoint {
   pixel_u: number
@@ -57,6 +59,8 @@ export function JunctionStudio() {
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [busy, setBusy] = useState<BusyAction>(null)
+  const [coverage, setCoverage] = useState<Coverage>({ entry: ['', ''], conflict: ['', ''] })
+  const [picking, pick] = useState<CoveragePoint | null>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
   const frameTimerRef = useRef<number | undefined>(undefined)
@@ -97,11 +101,19 @@ export function JunctionStudio() {
     config.approach_paths.forEach((z) => drawZone(z, ZONE_COLOURS.approach))
     drawZone(config.turning_zone, ZONE_COLOURS.turning)
     drawZone(config.conflict_zone, ZONE_COLOURS.conflict)
+    if ([...coverage.entry, ...coverage.conflict].every((value) => value !== '')) {
+      ctx.strokeStyle = ZONE_COLOURS.point
+      ctx.lineWidth = 3
+      ctx.beginPath()
+      ctx.moveTo(Number(coverage.entry[0]), Number(coverage.entry[1]))
+      ctx.lineTo(Number(coverage.conflict[0]), Number(coverage.conflict[1]))
+      ctx.stroke()
+    }
   }
 
   useEffect(() => {
     drawCanvas()
-  }, [calibPoints, config])
+  }, [calibPoints, config, coverage])
 
   // The canvas overlay only mounts once a frame is live, so redraw as soon as it appears.
   useEffect(() => {
@@ -129,6 +141,11 @@ export function JunctionStudio() {
     const scaleY = canvas.height / rect.height
     const u = (e.clientX - rect.left) * scaleX
     const v = (e.clientY - rect.top) * scaleY
+    if (picking) {
+      setCoverage({ ...coverage, [picking]: [u.toFixed(1), v.toFixed(1)] })
+      pick(null)
+      return
+    }
     const x = parseFloat(metreX) || 0
     const y = parseFloat(metreY) || 0
     setCalibPoints([...calibPoints, { pixel_u: u, pixel_v: v, metre_x: x, metre_y: y }])
@@ -274,7 +291,7 @@ export function JunctionStudio() {
             <StatePanel kind="unavailable" title="Frame unavailable" compact description={`${frameHint} The vision pipeline returned no frame.`} action={<button className="btn btn-small" onClick={requestFrame}>Retry</button>} />
           )}
         </div>
-        <p className="calib-hint">{frameHint}</p>
+        <p className="calib-hint" role={picking ? 'status' : undefined}>{picking ? `Select the ${picking} point on the frame.` : frameHint}</p>
       </section>
 
       <section className="panel calib-points-list" aria-label="Calibration points">
@@ -292,9 +309,13 @@ export function JunctionStudio() {
         )}
       </section>
 
+      <CameraReadiness key={`${config.junction_id}/${config.camera_id}/${JSON.stringify(config.calibration)}`}
+        junctionId={config.junction_id} cameraId={config.camera_id} coverage={coverage}
+        setCoverage={setCoverage} frameReady={frameState === 'live'} picking={picking} pick={pick} />
+
       <section className="notice notice-unavailable" aria-label="System status">
         <strong>SYSTEM UNAVAILABLE</strong>
-        <p>Calibration and lane zones are not yet linked to the prediction engine.</p>
+        <p>Check operational prediction status in Live Intelligence.</p>
       </section>
     </>
   )
