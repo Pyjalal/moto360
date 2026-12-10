@@ -30,6 +30,12 @@ An observation contains `camera_id`, `observed_at` (UTC ISO 8601), `track_id` (i
 
 The alternative retains the original starting state and uses the observed path for modeled braking, holding and restart. This endpoint does not issue warnings or modify the source event. Exported simulations require engineer review and do not establish real-world safety.
 
+## Camera playback and demonstration display (#40–#42)
+
+`/vision/stream` is multipart MJPEG from the shared capture worker. `/vision/frame` returns the latest still. `/vision/status` distinguishes playback, conditions for inference, current frame sequence, source FPS, position, session and segment identity. For files, `media_s` is used for velocity fits; `observed_at` remains UTC ingestion time. Seek and loop discard active histories and reset the tracker. Paused and ended frames remain viewable without being fresh prediction input.
+
+Camera warnings are evaluated by the capture worker once per frame, without a browser polling to trigger them. Operational API consumers receive operational warnings only. Recorded and synthetic demonstration outputs use separate scopes. `POST /warning/demo/pair` on the laptop issues a bearer token for a named browser display. The paired display reads `/warning/demo/state` and reports actual browser render on `/warning/demo/ack`. Duplicate event/device ACKs are idempotent. Preview panes do not ACK. A recorded warning must match the current fresh session and segment.
+
 ## Roadside display state (#3, #5, #6, #7, #14)
 
 `GET /warning/display-state` is read-only. It returns `{state, warning}` with `unavailable` for stopped, stale or unavailable vision, `warning` for an active warning issued for the current camera during its current capture session, or `blank` when no such warning exists. The original `/warning/current` envelope remains available to existing API consumers. The browser display acknowledges a warning after it renders and records its own render timestamp. The tour reads the display state and matching acknowledgement records without issuing a warning.

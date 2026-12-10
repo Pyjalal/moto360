@@ -1,6 +1,8 @@
 import json
 import os
+import secrets
 import sqlite3
+import threading
 import time
 from contextlib import closing
 from datetime import UTC, datetime
@@ -56,7 +58,14 @@ from incident import (
 )
 from intervention import InterventionInput, compare_intervention
 from playback import VisionSession
-from prediction import Predictor, TrackSnapshot, TransparentPredictor
+from prediction import (
+    MIN_MOVING_SPEED,
+    TIME_HORIZON,
+    Predictor,
+    TrackSnapshot,
+    TransparentPredictor,
+    _forecast_position,
+)
 from readiness import ReadinessInput, assess_camera
 from scenario_lab import (
     Scene,
@@ -88,6 +97,19 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _local(request):
+    return request.client is not None and request.client.host in {"127.0.0.1", "::1"}
+
+
+@app.middleware("http")
+async def guard_demo_lan(request: Request, call_next):
+    path = request.url.path
+    allowed = path in {"/roadside-display", "/warning/demo/state", "/warning/demo/ack"} or path.startswith("/assets/")
+    if os.environ.get("MOTO360_DEMO_LAN") == "1" and not _local(request) and not allowed:
+        return Response(status_code=403)
+    return await call_next(request)
 DB_PATH = Path(os.environ.get("MOTO360_DB", "moto360.sqlite3"))
 
 
@@ -166,6 +188,8 @@ class VisionStartInput(BaseModel):
 
 @app.post("/vision/start")
 def vision_start(req: VisionStartInput):
+    if demo_runner.running:
+        raise HTTPException(status_code=409, detail="Stop the synthetic Live Demo before starting a camera.")
     try:
         session.start(req.source, req.camera_id, speed=req.speed,
                       loop=req.demonstration if req.loop is None else req.loop, demonstration=req.demonstration)
@@ -253,11 +277,11 @@ def vision_tracks():
 
 
 @app.get("/vision/stream")
-def vision_stream(overlay: bool = True):
+def vision_stream(overlay: bool = True, trajectory: bool = False):
     if session.latest_jpeg() is None:
         return Response(status_code=503, content="No video stream available")
     return StreamingResponse(
-        session.mjpeg(overlay), media_type="multipart/x-mixed-replace; boundary=frame",
+        session.mjpeg(overlay, trajectory), media_type="multipart/x-mixed-replace; boundary=frame",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
 
@@ -272,13 +296,16 @@ def vision_frame():
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
+    if os.environ.get("MOTO360_DEMO_LAN") == "1" and not _local(websocket):
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     try:
         while True:
             status = session.status()
             observations = session.latest_observations()
             prediction = _current_prediction()
-            warning = current_warning()
+            warning = warning_current()
             await websocket.send_json({
                 "type": "vision",
                 "status": status,
@@ -464,43 +491,92 @@ def _observations_to_snapshots(
     return snapshots
 
 
-def _current_prediction() -> dict[str, Any]:
-    """Compute the current prediction decision from the live session."""
+def _analyze_camera(camera_id, status, histories):
+    available = status["state"] != "unavailable"
+    unavailable = {"state": "unavailable", "reasons": status.get("reasons") or ["Vision unavailable"], "inputs": {}}
+    entry = next((item for item in list_junctions() if item["camera_id"] == camera_id), None)
+    junction = load_junction(entry["junction_id"], camera_id) if entry else None
+    calibration = (junction or {}).get("calibration")
+    if calibration is None:
+        return {
+            "state": "unavailable", "reasons": ["Save a calibrated junction for this camera in Sites."],
+            "inputs": {"calibrated": False},
+        }
+    matrix = np.array(calibration["homography"], dtype=float).reshape(3, 3)
+    inverse = np.linalg.pinv(matrix)
+    zone = (junction.get("conflict_zone") or {}).get("polygon_px", [])
+    overlay = {"zone": [tuple(map(int, point)) for point in zone if len(point) == 2]}
+    if not available:
+        return {**unavailable, "inputs": {"calibrated": True}, "overlay": overlay}
+    observations = [obs for track in histories if track["status"] == "active" for obs in track["observations"][-8:]]
+    tracks = _observations_to_snapshots(observations, CalibrationResult(matrix, calibration["reprojection_error"]))
+    result = predictor.predict(tracks, junction, True).to_dict()
+    inputs = result["inputs"]
+    inputs.update(calibrated=True, junction_id=entry["junction_id"])
+
+    def pixel(point):
+        x, y, z = inverse @ [*point, 1]
+        if np.isfinite([x, y, z]).all() and abs(z) > 1e-8 and max(abs(x / z), abs(y / z)) < 100_000:
+            return int(x / z), int(y / z)
+        return None
+
+    if result["state"] != "unavailable":
+        overlay["paths"] = [
+            [point for t in np.linspace(0, TIME_HORIZON, 21)
+             if (point := pixel(_forecast_position(track, t))) is not None]
+            for track in tracks if track.speed >= MIN_MOVING_SPEED
+        ]
+        motorcycle = inputs.get("motorcycle")
+        arrival = inputs.get("motorcycle_arrival_conflict_s")
+        if result["state"] == "conflict" and motorcycle and arrival is not None:
+            track = next(track for track in tracks if track.track_id == motorcycle["track_id"])
+            location = _forecast_position(track, arrival)
+            overlay["conflict"] = pixel(location)
+            inputs["conflict_location_m"] = [round(value, 2) for value in location]
+    result["overlay"] = overlay
+    return result
+
+
+def _capture_warning(status, scope):
+    if not status.get("frame_fresh") or status.get("state") == "unavailable":
+        return None
+    return current_warning(status["camera_id"], scope=scope, session_id=status.get("session_id"),
+                           segment_id=status.get("segment_id"))
+
+
+def _publish_camera_warning(status, decision):
+    if not status["frame_fresh"] or decision["state"] not in {"caution", "conflict"}:
+        return
+    if status["kind"] == "file" and not status["demonstration"]:
+        return
+    scope = "recorded" if status["kind"] == "file" else "operational"
+    try:
+        existing = _capture_warning(status, scope)
+        if existing and existing["state"] == decision["state"]:
+            remaining = datetime.fromisoformat(existing["expires_at"]).timestamp() - time.time()
+            if remaining > 0.4:
+                decision["inputs"]["warning_event_id"] = existing["event_id"]
+                return
+        event = deliver_warning(
+            decision["inputs"]["junction_id"], status["camera_id"], decision["state"], decision["reasons"],
+            ttl_seconds=1.5, scope=scope, session_id=status["session_id"], segment_id=status["segment_id"],
+        )
+        decision["inputs"]["warning_event_id"] = event["event_id"]
+    except (sqlite3.Error, OSError, ValueError):
+        decision["reasons"].append("Warning delivery could not be recorded.")
+
+
+session.analyze = _analyze_camera
+session.publish = _publish_camera_warning
+
+
+def _current_prediction():
     if demo_runner.running:
-        # A synthetic scenario is driving the same predictor; it delivers its own warnings.
         return demo_runner.decision()
     status = session.status()
-    if status["state"] == "unavailable":
+    if not status["frame_fresh"] or session.prediction is None:
         return {"state": "unavailable", "reasons": status["reasons"], "inputs": {}}
-    junctions = list_junctions()
-    j = next((item for item in junctions if item["camera_id"] == status["camera_id"]), None)
-    if j is None:
-        return {"state": "unavailable", "reasons": ["No junction configured for the active camera"], "inputs": {}}
-    junction = load_junction(j["junction_id"], j["camera_id"])
-    if junction is None or junction.get("calibration") is None:
-        return {"state": "unavailable", "reasons": ["Junction not calibrated"], "inputs": {}}
-    calib_data = junction["calibration"]
-    calib = CalibrationResult(
-        homography=np.array(calib_data["homography"]).reshape(3, 3),
-        reprojection_error=calib_data["reprojection_error"],
-    )
-    observations = session.prediction_observations()
-    tracks = _observations_to_snapshots(observations, calib)
-    decision = predictor.predict(tracks, junction, status.get("frame_fresh", False))
-    result = decision.to_dict()
-    # Product rule 4: immediate caution never waits for operator action.
-    # Auto-deliver a warning when the decision is caution or conflict.
-    if status["kind"] == "live" and result["state"] in ("caution", "conflict"):
-        try:
-            deliver_warning(
-                junction_id=j["junction_id"],
-                camera_id=j["camera_id"],
-                state=result["state"],
-                reasons=result["reasons"],
-            )
-        except (ValueError, OSError):
-            pass
-    return result
+    return session.prediction
 
 
 @app.post("/prediction/evaluate")
@@ -563,46 +639,144 @@ def warning_deliver(req: WarningDeliverInput):
 @app.get("/warning/current")
 def warning_current():
     """Return the latest non-expired warning, or null (blank display)."""
-    return current_warning()
+    item = current_warning()
+    if item and item.get("session_id"):
+        status = session.status()
+        if (not status["frame_fresh"] or status["state"] == "unavailable"
+                or item["session_id"] != status["session_id"] or item["segment_id"] != status["segment_id"]
+                or _current_prediction()["state"] not in {"caution", "conflict"}):
+            return None
+    return item
 
 
 @app.get("/warning/display-state")
 def warning_display_state(response: Response):
     """Resolve the roadside display state without changing operational records."""
     response.headers["Cache-Control"] = "no-store"
-    if demo_runner.running:
-        # The live demo runner is the source: show its current warning, or blank.
-        warning = current_warning(DEMO_CAMERA_ID)
-        return {"state": "warning", "warning": warning} if warning is not None else {"state": "blank", "warning": None}
     status = session.status()
-    if not status["running"] or not status["frame_fresh"] or status["state"] == "unavailable":
+    if (not status["running"] or not status["frame_fresh"] or status["state"] == "unavailable"
+            or status.get("kind") == "file"):
         return {"state": "unavailable", "warning": None}
     warning = current_warning(status["camera_id"])
+    if warning and warning.get("session_id"):
+        warning = warning_current()
     started_at = status.get("started_at")
     if warning is not None and (started_at is None or warning["created_at"] >= started_at):
-        return {"state": "warning", "warning": warning}
+        records = list_acks(warning["event_id"])
+        return {"state": "warning", "warning": warning, "ack": records[0] if records else None}
     return {"state": "blank", "warning": None}
 
 
 @app.post("/warning/ack", status_code=201)
 def warning_ack(req: WarningAckInput):
+    event = get_warning(req.event_id)
+    if event is None or event["scope"] != "operational":
+        raise HTTPException(status_code=404, detail="Operational warning not found.")
+    if event.get("session_id") and (warning_current() or {}).get("event_id") != req.event_id:
+        raise HTTPException(status_code=409, detail="Warning is no longer active.")
     ack = acknowledge(req.event_id, req.rendered_at)
+    _log_ack(event, ack)
+    return ack
+
+
+def _log_ack(warning, ack):
     # Log the delivery on one clock (the server's): warning created -> render ACK received.
     # Over a LAN or cellular link this includes the return trip, so it is an upper bound.
-    warning = get_warning(req.event_id)
-    if warning is not None:
+    if not ack.get("duplicate"):
         try:
             measure_delivery(
-                event_id=req.event_id,
+                event_id=warning["event_id"],
                 trigger_at=warning["created_at"],
                 delivery_at=ack["acknowledged_at"],
                 expires_at=warning["expires_at"],
                 render_ack_at=ack["acknowledged_at"],
-                mode=os.environ.get("MOTO360_LINK_MODE", "local"),
+                mode="local" if warning["scope"] != "operational" else os.environ.get("MOTO360_LINK_MODE", "local"),
             )
         except (ValueError, OSError):
             pass
+
+
+class DisplayPairInput(BaseModel):
+    source: Literal["recorded", "synthetic"]
+    label: str = Field(min_length=1, max_length=60)
+
+
+_devices: dict[str, dict] = {}
+_device_lock = threading.Lock()
+_synthetic_started_at: str | None = None
+
+
+@app.post("/warning/demo/pair", status_code=201)
+def pair_demo_display(request: Request, pairing: DisplayPairInput):
+    if not _local(request):
+        raise HTTPException(status_code=403, detail="Pair demonstration displays on the laptop.")
+    now = time.monotonic()
+    token = secrets.token_urlsafe(32)
+    with _device_lock:
+        for key in list(_devices):
+            if _devices[key]["expiry"] <= now:
+                del _devices[key]
+        if len(_devices) >= 16:
+            del _devices[next(iter(_devices))]
+        _devices[token] = {**pairing.model_dump(), "device_id": str(uuid4()), "expiry": now + 28800}
+    return {"token": token}
+
+
+def _device(request: Request):
+    prefix, _, key = request.headers.get("Authorization", "").partition(" ")
+    with _device_lock:
+        device = _devices.get(key) if prefix == "Bearer" else None
+    if device is None or device["expiry"] <= time.monotonic():
+        raise HTTPException(status_code=403, detail="This display is not paired or its pairing expired.")
+    return device
+
+
+def _demo_signal(source):
+    if source == "synthetic":
+        if not demo_runner.running:
+            return {"state": "unavailable", "warning": None}
+        item = current_warning(DEMO_CAMERA_ID, scope="synthetic")
+        if item and _synthetic_started_at and item["created_at"] < _synthetic_started_at:
+            item = None
+    else:
+        status = session.status()
+        if not status["demonstration"] or not status["frame_fresh"] or status["state"] == "unavailable":
+            return {"state": "unavailable", "warning": None}
+        item = _capture_warning(status, "recorded") if _current_prediction()["state"] in {"caution", "conflict"} else None
+    return {"state": "warning" if item else "blank", "warning": item}
+
+
+@app.get("/warning/demo/state")
+def paired_display_state(request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    device = _device(request)
+    state = _demo_signal(device["source"])
+    event = state["warning"]
+    records = list_acks(event["event_id"]) if event else []
+    return {**state, "device": device["label"],
+            "ack": next((row for row in records if row.get("device_id") == device["device_id"]), None)}
+
+
+@app.post("/warning/demo/ack", status_code=201)
+def paired_display_ack(request: Request, req: WarningAckInput):
+    device = _device(request)
+    event = _demo_signal(device["source"])["warning"]
+    if not event or event["event_id"] != req.event_id:
+        raise HTTPException(status_code=409, detail="Warning is no longer active for this display.")
+    try:
+        rendered = datetime.fromisoformat(req.rendered_at)
+        if rendered.tzinfo is None:
+            raise ValueError
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Render time must include a time zone.") from exc
+    ack = acknowledge(req.event_id, req.rendered_at, device["device_id"])
+    _log_ack(event, ack)
     return ack
+
+
+@app.get("/demo/warning")
+def synthetic_preview_warning():
+    return _demo_signal("synthetic")["warning"]
 
 
 @app.get("/warning/acks")
@@ -836,7 +1010,11 @@ def demo_state():
 
 @app.post("/demo/start")
 def demo_start(req: DemoStartInput):
+    global _synthetic_started_at
+    if session.is_running:
+        raise HTTPException(status_code=409, detail="Stop the camera before starting the synthetic Live Demo.")
     try:
+        _synthetic_started_at = datetime.now(UTC).isoformat()
         return demo_runner.start(req.scenario_id, req.moto_kmh, req.gap_s, req.loop)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

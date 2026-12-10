@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { API_BASE } from './api'
 import { fetchRoadsideSignal } from './roadside'
 import type { RoadsideSignal } from './roadside'
+import { pairedDisplayToken } from './DisplayLauncher'
 
 const steps = [
   {
@@ -10,15 +11,15 @@ const steps = [
   },
   {
     name: 'Observe', path: '/', target: 'live-camera-controls',
-    instruction: 'Use the camera ID calibrated in Sites. Start authorised clean footage and inspect the app’s tracks and frame freshness.',
+    instruction: 'Choose an authorised MP4 from Local footage or Browse MP4. Use the camera ID calibrated in Sites and open it as demonstration playback.',
   },
   {
     name: 'Predict', path: '/', target: 'live-decision',
-    instruction: 'Read the current risk decision and the reasons returned by the prediction engine.',
+    instruction: 'Compare the solid measured trails with the dashed forecast. Read the decision, its reasons and the marked conflict location when available.',
   },
   {
-    name: 'Warn', path: '/connectivity', target: 'open-roadside-display',
-    instruction: 'Open the roadside display on the iPad. When a live caution reaches it, check that an acknowledgement was recorded.',
+    name: 'Warn', path: '/', target: 'show-roadside',
+    instruction: 'Show the roadside preview and pair an authorised display. Open its link and check for a browser ACK if the predictor issues a caution.',
   },
   {
     name: 'Challenge', path: '/safety-lab', target: 'scenario-adjustments', fallback: 'scenario-source-controls',
@@ -26,7 +27,7 @@ const steps = [
   },
   {
     name: 'Break', path: '/', target: 'stop-vision', fallback: 'live-camera-controls',
-    instruction: 'Leave the roadside display open. Stop the running camera here, or disconnect its source, and check that the display goes to SYSTEM UNAVAILABLE.',
+    instruction: 'With the paired display open, pause playback or use Stop. Confirm SYSTEM UNAVAILABLE, then resume or restart the source to restore frames.',
   },
   {
     name: 'Replay', path: '/safety-lab', target: 'stored-scene', fallback: 'scenario-source-controls',
@@ -65,11 +66,14 @@ function DisplayEvidence({ showAck }: { showAck: boolean }) {
     let timer: number
     const read = async () => {
       try {
-        const result = await fetchRoadsideSignal(controller.signal)
+        const token = pairedDisplayToken('recorded')
+        const result = token ? await fetchRoadsideSignal(controller.signal, token) : await fetchRoadsideSignal(controller.signal)
         if (controller.signal.aborted) return
         let ack: Ack | null = null
         let ackError = false
-        if (showAck && result.state === 'warning') {
+        if (showAck && result.state === 'warning' && token) {
+          ack = result.ack ?? null
+        } else if (showAck && result.state === 'warning') {
           try {
             const response = await fetch(`${API_BASE}/warning/acks?event_id=${encodeURIComponent(result.warning.event_id)}`, {
               signal: controller.signal, cache: 'no-store',

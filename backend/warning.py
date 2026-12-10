@@ -34,6 +34,7 @@ from uuid import uuid4
 
 DB_PATH = Path(os.environ.get("MOTO360_DB", "moto360.sqlite3"))
 DEFAULT_TTL_SECONDS = 10.0
+SYNTHETIC_CAMERA_ID = "SIM-CAM"
 
 
 def _connect() -> sqlite3.Connection:
@@ -57,6 +58,14 @@ def _connect() -> sqlite3.Connection:
         "event_id TEXT NOT NULL, rendered_at TEXT NOT NULL, "
         "acknowledged_at TEXT NOT NULL)"
     )
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS warning_context ("
+        "event_id TEXT PRIMARY KEY, scope TEXT NOT NULL, session_id TEXT, segment_id INTEGER)"
+    )
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS ack_devices (event_id TEXT NOT NULL, device_id TEXT NOT NULL, "
+        "ack_id INTEGER NOT NULL, PRIMARY KEY (event_id, device_id))"
+    )
     return db
 
 
@@ -66,6 +75,10 @@ def deliver_warning(
     state: str,
     reasons: list[str],
     ttl_seconds: float = DEFAULT_TTL_SECONDS,
+    *,
+    scope: str = "operational",
+    session_id: str | None = None,
+    segment_id: int | None = None,
 ) -> dict[str, Any]:
     """Store a new warning and return its envelope."""
     if state not in ("caution", "conflict"):
@@ -82,8 +95,14 @@ def deliver_warning(
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (event_id, created_at, expires_at, junction_id, camera_id, state, json.dumps(reasons)),
         )
+        if camera_id == SYNTHETIC_CAMERA_ID:
+            scope = "synthetic"
+        if scope != "operational" or session_id is not None:
+            db.execute(
+                "INSERT INTO warning_context VALUES (?, ?, ?, ?)", (event_id, scope, session_id, segment_id),
+            )
         row = db.execute("SELECT * FROM warnings WHERE sequence = ?", (cursor.lastrowid,)).fetchone()
-    return _serialize_warning(row)
+    return {**_serialize_warning(row), "scope": scope, "session_id": session_id, "segment_id": segment_id}
 
 
 def _serialize_warning(row: sqlite3.Row) -> dict[str, Any]:
@@ -99,49 +118,69 @@ def _serialize_warning(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def current_warning(camera_id: str | None = None) -> dict[str, Any] | None:
+def current_warning(
+    camera_id: str | None = None, *, scope: str = "operational", session_id: str | None = None,
+    segment_id: int | None = None,
+) -> dict[str, Any] | None:
     """Return the latest non-expired warning, or None."""
     now = datetime.now(UTC).isoformat()
     with closing(_connect()) as db:
         row = db.execute(
-            "SELECT * FROM warnings WHERE expires_at > ? AND (? IS NULL OR camera_id = ?) "
+            "SELECT w.*, c.scope, c.session_id, c.segment_id FROM warnings w "
+            "LEFT JOIN warning_context c USING(event_id) WHERE expires_at > ? "
+            "AND (? IS NULL OR camera_id = ?) "
+            "AND COALESCE(c.scope, CASE WHEN camera_id = ? THEN 'synthetic' ELSE 'operational' END) = ? "
+            "AND (? IS NULL OR c.session_id = ?) AND (? IS NULL OR c.segment_id = ?) "
             "ORDER BY sequence DESC LIMIT 1",
-            (now, camera_id, camera_id),
+            (now, camera_id, camera_id, SYNTHETIC_CAMERA_ID, scope,
+             session_id, session_id, segment_id, segment_id),
         ).fetchone()
     if row is None:
         return None
-    return _serialize_warning(row)
+    return {**_serialize_warning(row), "scope": scope, "session_id": row["session_id"], "segment_id": row["segment_id"]}
 
 
 def get_warning(event_id: str) -> dict[str, Any] | None:
     """Return one warning by id, expired or not."""
     with closing(_connect()) as db:
-        row = db.execute("SELECT * FROM warnings WHERE event_id = ?", (event_id,)).fetchone()
-    return _serialize_warning(row) if row else None
+        row = db.execute(
+            "SELECT w.*, c.scope, c.session_id, c.segment_id FROM warnings w LEFT JOIN warning_context c "
+            "USING(event_id) WHERE w.event_id = ?", (event_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    scope = row["scope"] or ("synthetic" if row["camera_id"] == SYNTHETIC_CAMERA_ID else "operational")
+    return {**_serialize_warning(row), "scope": scope, "session_id": row["session_id"], "segment_id": row["segment_id"]}
 
 
-def acknowledge(event_id: str, rendered_at: str) -> dict[str, Any]:
+def acknowledge(event_id: str, rendered_at: str, device_id: str = "standalone-browser") -> dict[str, Any]:
     """Record a render ACK from the display."""
     ack_at = datetime.now(UTC).isoformat()
     with closing(_connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        previous = db.execute("SELECT ack_id FROM ack_devices WHERE event_id = ? AND device_id = ?",
+                              (event_id, device_id)).fetchone()
+        if previous:
+            row = db.execute("SELECT * FROM acks WHERE id = ?", (previous["ack_id"],)).fetchone()
+            return {**dict(row), "device_id": device_id, "duplicate": True}
         cursor = db.execute(
             "INSERT INTO acks (event_id, rendered_at, acknowledged_at) VALUES (?, ?, ?)",
             (event_id, rendered_at, ack_at),
         )
+        db.execute("INSERT INTO ack_devices VALUES (?, ?, ?)", (event_id, device_id, cursor.lastrowid))
         row = db.execute("SELECT * FROM acks WHERE id = ?", (cursor.lastrowid,)).fetchone()
-    return {"id": row["id"], "event_id": row["event_id"], "rendered_at": row["rendered_at"], "acknowledged_at": row["acknowledged_at"]}
+    return {**dict(row), "device_id": device_id}
 
 
 def list_acks(event_id: str | None = None) -> list[dict[str, Any]]:
     with closing(_connect()) as db:
         if event_id:
-            rows = db.execute("SELECT * FROM acks WHERE event_id = ? ORDER BY id", (event_id,)).fetchall()
+            rows = db.execute("SELECT a.*, d.device_id FROM acks a LEFT JOIN ack_devices d ON a.id = d.ack_id "
+                              "WHERE a.event_id = ? ORDER BY a.id", (event_id,)).fetchall()
         else:
-            rows = db.execute("SELECT * FROM acks ORDER BY id DESC LIMIT 100").fetchall()
-    return [
-        {"id": r["id"], "event_id": r["event_id"], "rendered_at": r["rendered_at"], "acknowledged_at": r["acknowledged_at"]}
-        for r in rows
-    ]
+            rows = db.execute("SELECT a.*, d.device_id FROM acks a LEFT JOIN ack_devices d ON a.id = d.ack_id "
+                              "ORDER BY a.id DESC LIMIT 100").fetchall()
+    return [dict(r) for r in rows]
 
 
 def is_expired(warning: dict[str, Any], *, now: datetime | None = None) -> bool:

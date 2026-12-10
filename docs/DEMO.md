@@ -2,29 +2,21 @@
 
 A 2-minute live demo on a laptop, with an optional iPad as the roadside sign and a phone as the helmet relay. Everything on screen is computed live; the vehicles are simulated and labelled **synthetic**.
 
-## Start (two terminals, from the repo root)
+## Start the synthetic fallback
 
-```
-python -m pip install -r backend/requirements-dev.txt      # first time only
-npm --prefix frontend install                              # first time only
+After installation, use the Windows launcher described below. Open `/live-demo` at the printed laptop URL, then pair a display in the Live Demo controls. Use this when no calibrated camera footage is available.
 
-python -m uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000
-npm --prefix frontend run dev -- --host
-```
-
-Open `http://localhost:5173/live-demo` on the laptop.
-
-For a clean slate before judges arrive, stop the backend, delete `moto360.sqlite3*` in the folder you started it from, and start it again.
+For an isolated rehearsal, set `$env:MOTO360_DB = Join-Path $env:TEMP 'moto360-rehearsal.sqlite3'` before starting. Leave the existing database intact.
 
 ### iPad as the roadside sign (optional)
 
-Put the iPad on the same Wi-Fi or hotspot as the laptop. Find the laptop's address with `ipconfig` (for example `192.168.1.23`) and open `http://192.168.1.23:5173/roadside-display` on the iPad. Allow Python and Node through the Windows firewall when asked.
+Use the guarded Windows launcher below. Put the iPad on a trusted private demo Wi-Fi or hotspot with the laptop. Find the laptop’s address with `ipconfig`, pair a named display on the laptop, enter the laptop address in the pairing controls, and copy the issued display URL. Keep the URL private. Only the paired display surface is accessible remotely in the guarded launcher.
 
 Same-hotspot LAN is **not** cellular proof. Say so. The Connectivity page records the mode as `local`.
 
 ### Phone as the helmet relay (optional)
 
-Open `http://localhost:8000/companion/` in a second laptop window and choose the simulated helmet. It mirrors what the helmet would show. A real phone needs HTTPS or USB port forwarding for Bluetooth, and there is no helmet hardware yet.
+The existing `/companion/` app remains available on the laptop for operational warning integration. Its operational feed excludes synthetic and recorded demonstration warnings. Physical helmet and phone testing requires separate hardware and connectivity.
 
 ## Script
 
@@ -44,6 +36,24 @@ Open `http://localhost:8000/companion/` in a second laptop window and choose the
 
 - **Real:** the prediction engine, warning store with expiry, display acknowledgement, latency log, incident workflow, and the UI. All run live.
 - **Simulated:** the vehicles. Positions come from a physics model with detection noise and missed frames.
-- **Not shown:** camera video (no authorised or generated footage is in the repo; the vision pipeline needs `ultralytics` and a clip), a real 5G link, and the helmet hardware.
+- **Separate checks:** success with the synthetic runner does not establish that a particular camera clip yields a conflict, or verify 5G or physical helmet hardware.
 
 Do not say the system has prevented a crash, that it is validated, or that it is a world first.
+
+## Windows camera walkthrough
+
+```powershell
+python -m pip install -r backend/requirements-dev.txt
+npm --prefix frontend ci
+.\scripts\start-demo.ps1 -Port 8010
+```
+
+Stop the previous backend in its terminal with Ctrl+C if it holds the desired port. Using 8010 keeps the demo separate from an old process on 8000. For an authorised tablet on a trusted LAN, append `-DisplayLan`. The page and API share one origin. Stop this application with Ctrl+C before rebuilding or switching checkouts. YOLO weights may need to load on the first run.
+
+1. Put an authorised MP4 in `data/` or use **Browse MP4** on the laptop. Do not commit it.
+2. In **Sites**, load or define the junction, inspect a camera still, and save the actual calibration and conflict geometry for that camera ID.
+3. In **Live Intelligence**, select the clip, enter the same camera ID, select **Demonstration MP4**, and press **Start**. It loops by default. Inspect the solid measured trails, dashed predictions and orange conflict zone. An uncalibrated clip remains viewable while prediction is unavailable.
+4. Open **Show Roadside Display**. Name and pair the display. The preview and issued standalone link read the same warning state. The standalone browser can ACK; the preview cannot. If the predictor never issues a caution or conflict for this clip, describe that outcome and use the labelled synthetic Live Demo as the demonstration fallback.
+5. Pause, seek, resume and stop. A previous segment's warning cannot survive a pause or seek. Continue with Replay, Intervention Lab and Insights using the guided challenge.
+
+Same-hotspot LAN and browser render ACKs are software evidence. They do not establish cellular delivery or validation on a physical display or helmet.
