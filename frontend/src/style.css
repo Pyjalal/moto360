@@ -1459,3 +1459,40 @@ label {
     animation: none;
   }
 }
+.perf-panel {
+  min-width: 0;
+}
+
+.perf-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  margin-block: 1rem;
+}
+
+.perf-scroll table {
+  width: 100%;
+  min-width: 34rem;
+  border-collapse: collapse;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.perf-scroll :is(th, td) {
+  padding: 0.625rem;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.perf-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.75rem;
+}
+
+.perf-summary dd {
+  margin: 0.25rem 0 0;
+  font-weight: 700;
+}
+
+.perf-digest {
+  overflow-wrap: anywhere;
+}

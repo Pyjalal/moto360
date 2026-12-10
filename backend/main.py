@@ -53,6 +53,7 @@ from incident import (
 )
 from prediction import Predictor, TrackSnapshot, TransparentPredictor
 from simulation import list_scenarios, run_scenario
+from validation.performance import evaluate_holdout, summarize_recorded_transport
 from vision import VisionPipeline, draw_tracks
 from warning import (
     acknowledge,
@@ -684,6 +685,22 @@ def sim_run(req: SimulationRunInput):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return result.to_dict()
+
+
+@app.get("/performance-lab/report")
+def performance_report(response: Response, include_evidence: bool = False):
+    controlled = evaluate_holdout()
+    if not include_evidence:
+        controlled = {
+            **{key: value for key, value in controlled.items() if key != "cases"},
+            "cases": [{key: value for key, value in case.items() if key != "frames"} for case in controlled["cases"]],
+        }
+    transport = summarize_recorded_transport(list_measurements(limit=100))
+    if not include_evidence:
+        transport = {"modes": transport["modes"]}
+    else:
+        response.headers["Content-Disposition"] = 'attachment; filename="moto360-performance-evidence.json"'
+    return {"controlled": controlled, "recorded_transport": transport}
 
 
 # Connectivity and latency measurement (M07 5G Control Centre)

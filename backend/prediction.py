@@ -163,8 +163,10 @@ class TransparentPredictor(Predictor):
         tracks: list[TrackSnapshot],
         junction: dict[str, Any] | None,
         frame_fresh: bool,
+        *,
+        now: float | None = None,
     ) -> Decision:
-        now = time.time()
+        now = time.time() if now is None else now
         reasons: list[str] = []
         inputs: dict[str, Any] = {}
 

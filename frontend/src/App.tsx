@@ -6,6 +6,7 @@ import { ConnectivityDashboard } from './ConnectivityDashboard'
 import { PageHeader } from './PageHeader'
 import { StatePanel } from './StatePanel'
 import { SystemStatusPill } from './SystemStatus'
+import { PerformanceLab } from './PerformanceLab'
 
 const workspaces = [
   { path: '/', code: 'Workspace 01 · M01 + M02', name: 'Live Intelligence', description: 'Monitor camera observations and conflict decisions.' },
@@ -79,7 +80,7 @@ export function App() {
 
       <main className="content">
         {isIncidents ? <OperatorWorkflow /> : workspace ? (
-          workspace.path === '/' ? <LiveIntelligence /> : workspace.path === '/sites' ? <JunctionStudio /> : workspace.path === '/connectivity' ? <ConnectivityDashboard /> : (
+          workspace.path === '/' ? <LiveIntelligence /> : workspace.path === '/sites' ? <JunctionStudio /> : workspace.path === '/connectivity' ? <ConnectivityDashboard /> : workspace.path === '/insights' ? <PerformanceLab /> : (
             <>
               <PageHeader code={workspace.code} title={workspace.name} description={workspace.description} />
               <StatePanel kind="unavailable" description="This workspace is not implemented yet. No camera monitoring or warnings are active." />

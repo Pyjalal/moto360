@@ -30,13 +30,17 @@ const renderAt = (path: string) => {
   return render(<App />)
 }
 
-test('each non-live workspace route shows unavailable state', () => {
-  for (const [path, name] of [['/safety-lab', 'Safety Lab'], ['/insights', 'Insights']] as const) {
-    const view = renderAt(path)
-    expect(screen.getByRole('heading', { name })).toBeTruthy()
-    expect(within(screen.getByRole('main')).getByText('SYSTEM UNAVAILABLE')).toBeTruthy()
-    view.unmount()
-  }
+test('Safety Lab shows unavailable until its workspace is implemented', () => {
+  renderAt('/safety-lab')
+  expect(screen.getByRole('heading', { name: 'Safety Lab' })).toBeTruthy()
+  expect(within(screen.getByRole('main')).getByText('SYSTEM UNAVAILABLE')).toBeTruthy()
+})
+
+test('Insights shows unavailable when the comparison cannot load', async () => {
+  renderAt('/insights')
+  expect(screen.getByRole('heading', { name: 'Insights' })).toBeTruthy()
+  expect(await within(screen.getByRole('main')).findByText('SYSTEM UNAVAILABLE')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Retry evaluation' })).toBeTruthy()
 })
 
 test('connectivity route renders the connectivity dashboard', () => {
