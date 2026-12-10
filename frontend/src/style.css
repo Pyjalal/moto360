@@ -1033,6 +1033,17 @@ label {
   margin-bottom: var(--space-3);
 }
 
+.readiness-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.75rem 1rem;
+}
+
+.readiness-metrics dd {
+  margin: 0.25rem 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
 .calib-row label {
   display: flex;
   flex-direction: column;

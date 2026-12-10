@@ -64,6 +64,52 @@ def test_vision_status_when_idle():
         assert data["running"] is False
 
 
+def test_readiness_requires_camera_evidence_and_estimates_lead_from_budget(monkeypatch):
+    with TestClient(main.app) as client:
+        config = {
+            "junction_id": "J-readiness",
+            "camera_id": "C-readiness",
+            "calibration": {"points": [
+                {"pixel_u": x, "pixel_v": y, "metre_x": x / 2, "metre_y": y / 2}
+                for x, y in [(0, 0), (200, 0), (200, 200), (0, 200)]
+            ]},
+            "conflict_zone": {"name": "conflict", "polygon_px": [[139, 20], [160, 20], [160, 50], [139, 50]]},
+        }
+        assert client.post("/junction/save", json=config).status_code == 200
+        request = {
+            "junction_id": "J-readiness",
+            "camera_id": "C-readiness",
+            "entry_px": [10, 35],
+            "conflict_px": [140, 35],
+            "speed_kmh": 60,
+            "visibility": "clear",
+            "delivery_budget_ms": 250,
+        }
+        result = client.post("/junction/readiness", json=request)
+        assert result.status_code == 200
+        report = result.json()
+        assert report["observable_distance_m"] == pytest.approx(65)
+        assert report["observable_time_s"] == pytest.approx(3.9)
+        assert report["classification"] == "insufficient evidence"
+        assert report["track_continuity"] is None
+        assert report["achievable_warning_lead_s"] is None
+
+        # Provide a controlled capture snapshot without claiming it is field evidence.
+        monkeypatch.setattr(main.session, "readiness_evidence", lambda camera_id: {
+            "frame_fresh": True, "frame_age_ms": 50, "frame_size": (200, 200),
+            "active_tracks": 3, "lost_tracks": 0, "processing_latency_ms": 50,
+        } if camera_id == "C-readiness" else {})
+        report = client.post("/junction/readiness", json=request).json()
+        assert report["classification"] == "candidate"
+        assert report["achievable_warning_lead_s"] == pytest.approx(3.6)
+        assert client.post("/junction/readiness", json={**request, "visibility": "limited"}).json()[
+            "classification"
+        ] == "review placement"
+        assert client.post("/junction/readiness", json={**request, "entry_px": [210, 35]}).json()[
+            "classification"
+        ] == "insufficient evidence"
+
+
 def test_vision_stream_returns_503_when_idle():
     with TestClient(main.app) as client:
         resp = client.get("/vision/stream")

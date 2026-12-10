@@ -52,6 +52,7 @@ from incident import (
     record_action,
 )
 from prediction import Predictor, TrackSnapshot, TransparentPredictor
+from readiness import ReadinessInput, assess_camera
 from simulation import list_scenarios, run_scenario
 from vision import VisionPipeline, draw_tracks
 from warning import (
@@ -142,6 +143,8 @@ class VisionSession:
             "lost_tracks": 0,
         }
         self._latest_observations: list[dict[str, Any]] = []
+        self._capture_epoch: float | None = None
+        self._frame_size: tuple[int, int] | None = None
         self.source: str | None = None
         self.camera_id: str = "cam-001"
 
@@ -155,6 +158,9 @@ class VisionSession:
         self.pipeline = VisionPipeline(camera_id=camera_id)
         self.source = source
         self.camera_id = camera_id
+        with self._lock:
+            self._capture_epoch = None
+            self._frame_size = None
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
@@ -178,6 +184,8 @@ class VisionSession:
                 "lost_tracks": 0,
             }
             self._latest_observations = []
+            self._capture_epoch = None
+            self._frame_size = None
 
     def _run(self) -> None:
         cap = VisionPipeline.open_source(self.source)
@@ -194,6 +202,8 @@ class VisionSession:
                         self._latest_jpeg = buf.tobytes()
                     self._latest_status = status.to_dict()
                     self._latest_observations = [obs.to_dict() for obs in observations]
+                    self._capture_epoch = capture_epoch
+                    self._frame_size = (frame.shape[1], frame.shape[0])
                 # For RTSP (infinite stream), pace to ~30 FPS max.
                 time.sleep(1.0 / 30)
         except (ValueError, OSError, RuntimeError):
@@ -230,6 +240,23 @@ class VisionSession:
     def latest_jpeg(self) -> bytes | None:
         with self._lock:
             return self._latest_jpeg
+
+    def readiness_evidence(self, camera_id: str) -> dict[str, Any]:
+        with self._lock:
+            if camera_id != self.camera_id or self._capture_epoch is None:
+                return {}
+            age = max(0, time.time() - self._capture_epoch)
+            pipeline = self.pipeline
+            fresh = (
+                self.is_running and pipeline is not None and age <= pipeline.stale_threshold
+                and self._latest_status["frame_fresh"]
+            )
+            return {
+                **self._latest_status,
+                "frame_fresh": fresh,
+                "frame_age_ms": round(age * 1000),
+                "frame_size": self._frame_size,
+            }
 
 
 session = VisionSession()
@@ -385,6 +412,12 @@ def junction_load(junction_id: str, camera_id: str):
 @app.get("/junctions")
 def junction_list():
     return list_junctions()
+
+
+@app.post("/junction/readiness")
+def junction_readiness(req: ReadinessInput):
+    config = load_junction(req.junction_id, req.camera_id)
+    return assess_camera(req, config, session.readiness_evidence(req.camera_id))
 
 
 # Prediction engine

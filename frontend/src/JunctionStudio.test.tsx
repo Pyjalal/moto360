@@ -49,3 +49,28 @@ test('keeps the system unavailable notice for the unlinked calibration', () => {
   const notice = screen.getByLabelText('System status')
   expect(within(notice).getByText('SYSTEM UNAVAILABLE')).toBeTruthy()
 })
+
+test('assesses the selected camera and distinguishes unavailable lead time from zero', async () => {
+  const fetchReport = vi.fn(async () => ({
+    ok: true,
+    json: async () => ({
+      classification: 'insufficient evidence', reasons: ['No fresh frame from this camera.'],
+      limitations: [], observable_distance_m: 65, observable_time_s: 3.9,
+      calibration_error_m: 0, track_continuity: null, frame_fresh: false,
+      frame_age_ms: null, achievable_warning_lead_s: null, active_tracks: null, lost_tracks: null,
+    }),
+  }))
+  vi.stubGlobal('fetch', fetchReport)
+  render(<JunctionStudio />)
+  for (const [label, value] of [['Entry pixel X', '10'], ['Entry pixel Y', '35'], ['Conflict pixel X', '140'], ['Conflict pixel Y', '35']]) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } })
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Assess camera' }))
+  expect(await screen.findByText('65.00 m')).toBeTruthy()
+  expect(screen.getByText('3.90 s')).toBeTruthy()
+  expect(screen.getByText('No fresh frame from this camera.')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Export report' })).toBeTruthy()
+  expect(fetchReport).toHaveBeenCalledWith(expect.stringContaining('/junction/readiness'), expect.objectContaining({
+    body: expect.stringContaining('"entry_px":[10,35]'),
+  }))
+})
