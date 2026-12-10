@@ -17,3 +17,9 @@ An observation contains `camera_id`, `observed_at` (UTC ISO 8601), `track_id` (i
 ## Event store envelope
 
 `POST /events` accepts `event_type` and a JSON-object `payload`. The store assigns `event_id`, `sequence`, and UTC `recorded_at`; `GET /events?after=0&limit=100` returns ascending records, exclusively after the supplied sequence. The envelope stores arbitrary event data and does not validate or implement warning delivery. It is a local development API without authentication; do not expose it to untrusted networks.
+
+## Scenario recording (#11, #12, #14)
+
+`scenario_recording` stores a calibrated scene in `payload.scene`. The scene includes `title`, `synthetic` (true for the built-in physics examples), metre polygons `lanes`, `turning_zone` and `conflict_zone`, and up to 600 chronological `frames`. A frame has an `epoch` in seconds, `frame_fresh` and `tracks`. Each track has `track_id`, `cls`, `position_metres`, `velocity_metres_s`, `observed_at` in epoch seconds, and `confidence`. Camera recording provenance remains unverified. Events without calibrated track evidence cannot be reconstructed.
+
+`POST /scenario-lab/evaluate` resolves one scenario ID or stored event ID. It uses the frame clock for the same transparent prediction engine used on live inputs. Lab warning timing is a modeled offset. Lab evaluation does not publish warnings, calculate delivery metrics or create acknowledgements.

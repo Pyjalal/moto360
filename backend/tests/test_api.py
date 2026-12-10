@@ -56,6 +56,34 @@ def test_events_persist_and_paginate():
         assert len(client.get("/events").json()) == 2
 
 
+def test_scenario_replays_persisted_frames_and_recalculates_without_delivering():
+    with TestClient(main.app) as client:
+        response = client.post("/scenario-lab/record", json={"scenario_id": "V02"})
+        assert response.status_code == 201
+        event_id = response.json()["event_id"]
+        baseline = client.post("/scenario-lab/evaluate", json={"event_id": event_id}).json()
+        changed = client.post("/scenario-lab/evaluate", json={
+            "event_id": event_id, "track_id": 1, "speed_factor": 0.2, "warning_delay_s": 0.5,
+        }).json()
+        delayed = client.post("/scenario-lab/evaluate", json={
+            "event_id": event_id, "warning_delay_s": 0.5,
+        }).json()
+        assert baseline["synthetic"] is True
+        assert baseline["frames"][0]["decision"]["state"] == "conflict"
+        assert changed["frames"][0]["decision"]["state"] == "monitor"
+        assert delayed["warning_lead_s"] == pytest.approx(baseline["warning_lead_s"] - 0.5)
+        assert client.get("/scenario-lab/events").json()[0]["event_id"] == event_id
+        assert warning.current_warning() is None
+
+
+def test_stored_event_without_track_evidence_returns_explanation():
+    with TestClient(main.app) as client:
+        event = client.post("/events", json={"event_type": "note", "payload": {"message": "No footage"}}).json()
+        response = client.post("/scenario-lab/evaluate", json={"event_id": event["event_id"]})
+        assert response.status_code == 422
+        assert "no replayable" in response.json()["detail"].lower()
+
+
 def test_performance_report_accounts_for_holdout_and_exports_reproducible_evidence():
     with TestClient(main.app) as client:
         response = client.get("/performance-lab/report?include_evidence=true")
@@ -103,6 +131,52 @@ def test_vision_status_when_idle():
         data = resp.json()
         assert data["state"] == "unavailable"
         assert data["running"] is False
+
+
+def test_readiness_requires_camera_evidence_and_estimates_lead_from_budget(monkeypatch):
+    with TestClient(main.app) as client:
+        config = {
+            "junction_id": "J-readiness",
+            "camera_id": "C-readiness",
+            "calibration": {"points": [
+                {"pixel_u": x, "pixel_v": y, "metre_x": x / 2, "metre_y": y / 2}
+                for x, y in [(0, 0), (200, 0), (200, 200), (0, 200)]
+            ]},
+            "conflict_zone": {"name": "conflict", "polygon_px": [[139, 20], [160, 20], [160, 50], [139, 50]]},
+        }
+        assert client.post("/junction/save", json=config).status_code == 200
+        request = {
+            "junction_id": "J-readiness",
+            "camera_id": "C-readiness",
+            "entry_px": [10, 35],
+            "conflict_px": [140, 35],
+            "speed_kmh": 60,
+            "visibility": "clear",
+            "delivery_budget_ms": 250,
+        }
+        result = client.post("/junction/readiness", json=request)
+        assert result.status_code == 200
+        report = result.json()
+        assert report["observable_distance_m"] == pytest.approx(65)
+        assert report["observable_time_s"] == pytest.approx(3.9)
+        assert report["classification"] == "insufficient evidence"
+        assert report["track_continuity"] is None
+        assert report["achievable_warning_lead_s"] is None
+
+        # Provide a controlled capture snapshot without claiming it is field evidence.
+        monkeypatch.setattr(main.session, "readiness_evidence", lambda camera_id: {
+            "frame_fresh": True, "frame_age_ms": 50, "frame_size": (200, 200),
+            "active_tracks": 3, "lost_tracks": 0, "processing_latency_ms": 50,
+        } if camera_id == "C-readiness" else {})
+        report = client.post("/junction/readiness", json=request).json()
+        assert report["classification"] == "candidate"
+        assert report["achievable_warning_lead_s"] == pytest.approx(3.6)
+        assert client.post("/junction/readiness", json={**request, "visibility": "limited"}).json()[
+            "classification"
+        ] == "review placement"
+        assert client.post("/junction/readiness", json={**request, "entry_px": [210, 35]}).json()[
+            "classification"
+        ] == "insufficient evidence"
 
 
 def test_vision_stream_returns_503_when_idle():
