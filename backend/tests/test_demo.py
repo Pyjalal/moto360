@@ -46,6 +46,46 @@ def test_unknown_scenario_and_out_of_range_speed_are_rejected():
         assert client.post("/demo/start", json={"scenario_id": "V02", "moto_kmh": 500}).status_code == 422
 
 
+def test_demo_start_requires_confirmation_for_the_current_mp4(monkeypatch):
+    camera = main.VisionSession()
+    camera.kind = "file"
+    camera.playback = "paused"
+    camera.session_id = "paused-clip"
+    monkeypatch.setattr(main, "session", camera)
+    body = {"scenario_id": "V02"}
+    with TestClient(main.app) as client:
+        blocked = client.post("/demo/start", json=body)
+        assert blocked.status_code == 409
+        assert blocked.json()["detail"]["camera_session_id"] == "paused-clip"
+        assert client.post("/demo/start", json={**body, "stop_camera_session_id": "old-clip"}).status_code == 409
+        assert client.post("/demo/start", json={
+            "scenario_id": "V99", "stop_camera_session_id": "paused-clip",
+        }).status_code == 422
+        assert camera.playback == "paused"
+        try:
+            started = client.post("/demo/start", json={**body, "stop_camera_session_id": "paused-clip"})
+            assert started.status_code == 200
+            assert camera.playback == "stopped"
+            assert main.demo_runner.active
+            assert client.post("/vision/start", json={"source": "rtsp://camera/stream"}).status_code == 409
+            assert client.post("/vision/playback", json={"action": "restart"}).status_code == 409
+        finally:
+            client.post("/demo/stop")
+
+
+def test_demo_confirmation_cannot_stop_live_camera(monkeypatch):
+    camera = main.VisionSession()
+    camera.kind = "live"
+    camera.playback = "playing"
+    camera.session_id = "rtsp-session"
+    monkeypatch.setattr(main, "session", camera)
+    with TestClient(main.app) as client:
+        result = client.post("/demo/start", json={"scenario_id": "V02", "stop_camera_session_id": "rtsp-session"})
+        assert result.status_code == 409
+        assert "Stop it in Live Intelligence" in result.json()["detail"]
+        assert camera.playback == "playing"
+
+
 def test_idle_state_is_unavailable_not_safe():
     with TestClient(main.app) as client:
         client.post("/demo/stop")

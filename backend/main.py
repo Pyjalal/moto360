@@ -75,7 +75,7 @@ from scenario_lab import (
     recorded_scene,
     simulated_scene,
 )
-from simulation import list_scenarios, run_scenario
+from simulation import SCENARIOS, list_scenarios, run_scenario
 from validation.performance import FIXTURE as PERFORMANCE_FIXTURE
 from validation.performance import evaluate_holdout, summarize_recorded_transport
 from vision import YOLO
@@ -176,6 +176,7 @@ def query_events(after: int = Query(default=0, ge=0), limit: int = Query(default
 
 
 session = VisionSession()
+source_lock = threading.Lock()
 
 
 class VisionStartInput(BaseModel):
@@ -188,21 +189,23 @@ class VisionStartInput(BaseModel):
 
 @app.post("/vision/start")
 def vision_start(req: VisionStartInput):
-    if demo_runner.running:
-        raise HTTPException(status_code=409, detail="Stop the synthetic Live Demo before starting a camera.")
-    try:
-        session.start(req.source, req.camera_id, speed=req.speed,
-                      loop=req.demonstration if req.loop is None else req.loop, demonstration=req.demonstration)
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return session.status()
+    with source_lock:
+        if demo_runner.active:
+            raise HTTPException(status_code=409, detail="Stop the synthetic Live Demo before starting a camera.")
+        try:
+            session.start(req.source, req.camera_id, speed=req.speed,
+                          loop=req.demonstration if req.loop is None else req.loop, demonstration=req.demonstration)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return session.status()
 
 
 @app.post("/vision/stop")
 def vision_stop():
-    session.stop()
+    with source_lock:
+        session.stop()
     return {"running": False}
 
 
@@ -220,10 +223,13 @@ class PlaybackInput(BaseModel):
 
 @app.post("/vision/playback")
 def vision_playback(req: PlaybackInput):
-    try:
-        return session.control(**req.model_dump())
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    with source_lock:
+        if demo_runner.active:
+            raise HTTPException(status_code=409, detail="Stop the synthetic Live Demo before resuming camera playback.")
+        try:
+            return session.control(**req.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
@@ -1001,6 +1007,7 @@ class DemoStartInput(BaseModel):
     moto_kmh: float | None = Field(default=None, ge=20, le=110)
     gap_s: float = Field(default=0.0, ge=-1.5, le=1.5)
     loop: bool = True
+    stop_camera_session_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 @app.get("/demo/state")
@@ -1011,18 +1018,29 @@ def demo_state():
 @app.post("/demo/start")
 def demo_start(req: DemoStartInput):
     global _synthetic_started_at
-    if session.is_running:
-        raise HTTPException(status_code=409, detail="Stop the camera before starting the synthetic Live Demo.")
-    try:
+    if req.scenario_id not in SCENARIOS:
+        raise HTTPException(status_code=422, detail=f"Unknown scenario '{req.scenario_id}'")
+    with source_lock:
+        camera = session.status()
+        if camera["running"]:
+            camera_id = camera["session_id"]
+            if camera["kind"] != "file" or camera_id is None:
+                raise HTTPException(status_code=409, detail="A live camera is running. Stop it in Live Intelligence before starting the synthetic demo.")
+            if req.stop_camera_session_id != camera_id:
+                message = (
+                    "An MP4 is paused in Live Intelligence."
+                    if camera["playback"] == "paused" else "An MP4 is still open in Live Intelligence."
+                )
+                raise HTTPException(status_code=409, detail={"message": message, "camera_session_id": camera_id})
+            session.stop()
         _synthetic_started_at = datetime.now(UTC).isoformat()
         return demo_runner.start(req.scenario_id, req.moto_kmh, req.gap_s, req.loop)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post("/demo/stop")
 def demo_stop():
-    return demo_runner.stop()
+    with source_lock:
+        return demo_runner.stop()
 
 
 # Connectivity and latency measurement (M07 5G Control Centre)

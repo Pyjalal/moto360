@@ -6,6 +6,8 @@ A 2-minute live demo on a laptop, with an optional iPad as the roadside sign and
 
 After installation, use the Windows launcher described below. Open `/live-demo` at the printed laptop URL, then pair a display in the Live Demo controls. Use this when no calibrated camera footage is available.
 
+If an MP4 is still open, select a scenario and choose **Stop camera and start scenario**. For a live RTSP camera, stop the source in **Live Intelligence** first.
+
 For an isolated rehearsal, set `$env:MOTO360_DB = Join-Path $env:TEMP 'moto360-rehearsal.sqlite3'` before starting. Leave the existing database intact.
 
 ### iPad as the roadside sign (optional)
