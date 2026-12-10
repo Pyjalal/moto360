@@ -6,11 +6,13 @@ import { ConnectivityDashboard } from './ConnectivityDashboard'
 import { PageHeader } from './PageHeader'
 import { StatePanel } from './StatePanel'
 import { SystemStatusPill } from './SystemStatus'
+import { ScenarioLab } from './ScenarioLab'
+import { Insights } from './Insights'
 
 const workspaces = [
   { path: '/', code: 'Workspace 01 · M01 + M02', name: 'Live Intelligence', description: 'Monitor camera observations and conflict decisions.' },
   { path: '/sites', code: 'Workspace 02 · M03', name: 'Sites', description: 'Prepare camera coverage and junction calibration.' },
-  { path: '/safety-lab', code: 'Workspace 03 · M04 + M06', name: 'Safety Lab', description: 'Review scenarios and compare interventions.' },
+  { path: '/safety-lab', code: 'Workspace 03 · M04 + M06', name: 'Safety Lab', description: 'Run simulated encounters through the live engine.' },
   { path: '/insights', code: 'Workspace 04 · M05', name: 'Insights', description: 'Assess risk and system performance.' },
   { path: '/connectivity', code: 'Workspace 05 · M07 + M08', name: 'Connectivity', description: 'Inspect warning delivery and roadside displays.' },
 ]
@@ -79,7 +81,7 @@ export function App() {
 
       <main className="content">
         {isIncidents ? <OperatorWorkflow /> : workspace ? (
-          workspace.path === '/' ? <LiveIntelligence /> : workspace.path === '/sites' ? <JunctionStudio /> : workspace.path === '/connectivity' ? <ConnectivityDashboard /> : (
+          workspace.path === '/' ? <LiveIntelligence /> : workspace.path === '/sites' ? <JunctionStudio /> : workspace.path === '/connectivity' ? <ConnectivityDashboard /> : workspace.path === '/safety-lab' ? <ScenarioLab /> : workspace.path === '/insights' ? <Insights /> : (
             <>
               <PageHeader code={workspace.code} title={workspace.name} description={workspace.description} />
               <StatePanel kind="unavailable" description="This workspace is not implemented yet. No camera monitoring or warnings are active." />

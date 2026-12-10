@@ -32,7 +32,7 @@ from __future__ import annotations
 import os
 import sqlite3
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -124,11 +124,15 @@ def get_connectivity_status() -> dict[str, Any]:
     rtts = [r["rtt_ms"] for r in successful if r["rtt_ms"] is not None]
 
     # Check for expired warnings that were still delivered.
-    now_iso = datetime.now(UTC).isoformat()
-    expired_delivered = [
-        r for r in rows
-        if r["expires_at"] and r["expires_at"] < now_iso and r["delivery_at"]
-    ]
+    # "Late" means the warning reached the display after its own expiry, not
+    # that it has expired since (every old warning has).
+    def _late(r: Any) -> bool:
+        try:
+            return datetime.fromisoformat(r["delivery_at"]) > datetime.fromisoformat(r["expires_at"])
+        except (TypeError, ValueError):
+            return False
+
+    expired_delivered = [r for r in rows if _late(r)]
 
     last_mode = rows[0]["mode"] if rows else "local"
 

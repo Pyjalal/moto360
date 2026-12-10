@@ -30,11 +30,11 @@ const renderAt = (path: string) => {
   return render(<App />)
 }
 
-test('each non-live workspace route shows unavailable state', () => {
+test('safety lab and insights routes render their pages, never a safe state', () => {
   for (const [path, name] of [['/safety-lab', 'Safety Lab'], ['/insights', 'Insights']] as const) {
     const view = renderAt(path)
     expect(screen.getByRole('heading', { name })).toBeTruthy()
-    expect(within(screen.getByRole('main')).getByText('SYSTEM UNAVAILABLE')).toBeTruthy()
+    expect(within(screen.getByRole('main')).queryByText(/safe to|all clear/i)).toBeNull()
     view.unmount()
   }
 })

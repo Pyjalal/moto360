@@ -29,7 +29,7 @@ interface Incident {
   audit_trail: IncidentEvent[]
 }
 
-const API_BASE = import.meta.env.DEV ? 'http://localhost:8000' : ''
+const API_BASE = import.meta.env.DEV ? `${window.location.protocol}//${window.location.hostname}:8000` : ''
 
 const CLASSIFICATIONS = [
   { value: 'actual-incident', label: 'Actual Incident' },

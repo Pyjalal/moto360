@@ -98,6 +98,13 @@ def _serialize_warning(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def get_warning(event_id: str) -> dict[str, Any] | None:
+    """Return one warning by id, expired or not."""
+    with closing(_connect()) as db:
+        row = db.execute("SELECT * FROM warnings WHERE event_id = ?", (event_id,)).fetchone()
+    return _serialize_warning(row) if row else None
+
+
 def current_warning() -> dict[str, Any] | None:
     """Return the latest non-expired warning, or None."""
     now = datetime.now(UTC).isoformat()

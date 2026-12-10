@@ -1459,3 +1459,51 @@ label {
     animation: none;
   }
 }
+
+/* ---- Safety Lab (scenario runner) and Insights ---- */
+.section-title { font-size: var(--text-lg); margin: var(--space-6, 2rem) 0 var(--space-3); }
+.stat-label { font-size: var(--text-xs); letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-text-muted); margin: 0; }
+.stat-value { font-size: var(--text-stat); font-weight: 700; line-height: var(--leading-tight); color: var(--color-accent-bright); margin: var(--space-2) 0; }
+.scenario-buttons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
+.scenario-btn { display: grid; gap: var(--space-1); text-align: left; padding: var(--space-3); height: auto; white-space: normal; }
+.scenario-btn.is-active { border-color: var(--color-accent); background: var(--color-accent-soft); }
+.scenario-id { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-accent-bright); }
+.scenario-title { font-weight: 700; font-size: var(--text-md); }
+.scenario-desc { font-size: var(--text-xs); color: var(--color-text-secondary); font-weight: 400; }
+.scenario-controls { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-5, 1.5rem); margin-top: var(--space-4, 1rem); }
+.control { display: grid; gap: var(--space-1); font-size: var(--text-sm); color: var(--color-text-secondary); }
+.control-row { display: flex; align-items: center; gap: var(--space-2); }
+.control-row output { min-width: 9.5rem; font-family: var(--font-mono); color: var(--color-text); }
+.control-hint { font-size: var(--text-xs); color: var(--color-text-muted); }
+.lab-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: var(--space-4, 1rem); margin-top: var(--space-4, 1rem); align-items: start; }
+.lab-side { display: grid; gap: var(--space-4, 1rem); }
+.lab-links { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
+.junction-view { width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--color-border); display: block; }
+.jv-ground { fill: #10161d; }
+.jv-road { fill: #1d2531; }
+.jv-lane { stroke: #55606f; stroke-width: 2; stroke-dasharray: 18 14; }
+.jv-zone { fill-opacity: 0.16; stroke-width: 2; }
+.jv-zone-turn { fill: var(--color-monitor); stroke: var(--color-monitor); stroke-dasharray: 6 5; }
+.jv-zone-conflict { fill: var(--color-unavailable); stroke: var(--color-unavailable); }
+.jv-zone-conflict.jv-tone-caution { fill: var(--color-caution); stroke: var(--color-caution); fill-opacity: 0.35; }
+.jv-zone-conflict.jv-tone-conflict { fill: var(--color-conflict); stroke: var(--color-conflict); fill-opacity: 0.5; }
+.jv-label { fill: var(--color-text-muted); font-size: 13px; }
+.jv-tag { fill: var(--color-text); font-size: 14px; font-weight: 600; }
+.jv-moto { fill: var(--color-accent-bright); }
+.jv-car { fill: #c9d2de; }
+.jv-estimate { fill: none; stroke: var(--color-text); stroke-width: 1.5; }
+.jv-camera { fill: #e8ecf1; }
+.mirror-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+.mirror { border: 1px solid var(--color-border); border-radius: 8px; background: #05070a; min-height: 6.5rem; padding: var(--space-3); display: grid; align-content: space-between; }
+.mirror-caption { margin: 0; font-size: var(--text-xs); color: var(--color-text-muted); }
+.mirror-body { margin: 0; min-height: 2rem; font-weight: 800; letter-spacing: 0.04em; text-align: center; font-size: var(--text-lg); }
+.mirror-sign.is-amber { background: var(--color-accent); border-color: var(--color-accent-bright); }
+.mirror-sign.is-amber .mirror-body, .mirror-sign.is-amber .mirror-caption { color: #130a00; }
+.mirror-helmet.is-amber .mirror-body { color: #ffd23e; text-shadow: 0 0 12px rgba(255, 190, 40, 0.7); }
+@media (max-width: 1100px) { .lab-grid, .scenario-buttons { grid-template-columns: 1fr; } }
+
+.lab-main { display: grid; gap: var(--space-4, 1rem); min-width: 0; }
+.lab-side .decision { display: grid; grid-template-columns: 1fr; gap: var(--space-3); }
+.lab-side .decision-state { font-size: var(--text-2xl); overflow-wrap: normal; word-break: keep-all; }
+.jv-label { font-size: 11px; }
+.jv-tag { font-size: 13px; }
