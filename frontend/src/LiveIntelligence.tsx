@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { readableReason } from './reasons'
 import { PageHeader } from './PageHeader'
 import { StatePanel } from './StatePanel'
 import { API_BASE, apiWebSocket, describeError } from './api'
@@ -314,7 +315,7 @@ export function LiveIntelligence() {
           <p className="reasons-title">Reasons</p>
           <ul className="reasons">
             {decision.reasons.length > 0 ? decision.reasons.map((reason, i) => (
-              <li key={`${i}-${reason}`}>{reason}</li>
+              <li key={`${i}-${reason}`}>{readableReason(reason)}</li>
             )) : <li>No reasons reported.</li>}
           </ul>
         </div>
@@ -394,7 +395,7 @@ export function LiveIntelligence() {
 
         <section className="panel" aria-label="System status">
           <div className="panel-header">
-            <h2>Pipeline</h2>
+            <h2>Camera pipeline</h2>
             <span className={`state-chip tone-${pipelineTone}`}>{unavailable ? 'SYSTEM UNAVAILABLE' : 'MONITORING'}</span>
           </div>
           <dl className="metric-grid">

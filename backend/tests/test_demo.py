@@ -77,3 +77,25 @@ def test_roadside_display_state_follows_the_running_demo():
         client.post("/demo/stop")
         assert "warning" in seen
         assert client.get("/warning/demo/state", headers=headers).json()["state"] == "unavailable"
+
+
+def test_amber_decision_does_not_flicker_and_events_are_reported(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "t.sqlite3", raising=False)
+    with TestClient(main.app) as client:
+        client.post("/demo/start", json={"scenario_id": "V02", "moto_kmh": 60, "loop": False})
+        seen, events = [], []
+        deadline = time.time() + 6
+        while time.time() < deadline:
+            state = client.get("/demo/state").json()
+            if not state["running"]:
+                break
+            if not state["passed"]:
+                seen.append(state["decision"]["state"])
+            events = state["events"] or events
+            time.sleep(0.05)
+        client.post("/demo/stop")
+        amber = [s in ("caution", "conflict") for s in seen]
+        assert any(amber)
+        first = amber.index(True)
+        assert all(amber[first:]), "decision dropped back to monitoring before the rider passed"
+        assert any(e["kind"] == "warning" for e in events)

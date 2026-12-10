@@ -38,6 +38,8 @@ POS_NOISE_M = 0.25
 DROPOUT = 0.05
 WARNING_TTL_S = 2.0
 WARNING_REFRESH_S = 1.0
+CAR_STOPPED_MS = 1.0  # below this the car counts as waiting
+HOLD_S = 1.0  # an amber decision is held this long so detection noise cannot make it flicker
 
 SCENARIOS: dict[str, dict[str, str]] = {
     "V01": {"kind": "no_turner", "title": "Normal traffic", "description": "Car drives straight on in the other lane. Expected: no caution."},
@@ -184,6 +186,9 @@ class DemoRunner:
         first_amber: float | None = None
         last_delivery = -10.0
         last_state = "monitor"
+        held: dict[str, Any] | None = None
+        held_until = -1.0
+        events: list[dict[str, Any]] = []
         incident_id: str | None = None if record_incident else "not recorded (repeat run)"
         started = time.perf_counter()
         frame = 0
@@ -209,11 +214,30 @@ class DemoRunner:
                     "position_m": [round(truth[0], 2), round(truth[1], 2)],
                     "estimate_m": [round(fitted[0][0], 2), round(fitted[0][1], 2)] if fitted else None,
                     "speed_kmh": round(((fitted[1][0] ** 2 + fitted[1][1] ** 2) ** 0.5) * 3.6, 1) if fitted else None,
+                    "velocity_ms": [round(fitted[1][0], 2), round(fitted[1][1], 2)] if fitted else None,
                 })
             t0 = time.perf_counter()
             decision = self._predictor.predict(snapshots, JUNCTION, frame_fresh=True).to_dict()
             decide_ms = (time.perf_counter() - t0) * 1e3
             decision["inputs"]["source"] = f"synthetic scenario {scenario_id}"
+            rank = {"monitor": 0, "caution": 1, "conflict": 2}
+            if decision["state"] in ("caution", "conflict"):
+                if held is None or t >= held_until or rank[decision["state"]] >= rank.get(held["state"], 0):
+                    held = decision
+                else:
+                    decision = held          # do not step down from conflict to caution inside the hold
+                held_until = t + HOLD_S
+            elif decision["state"] == "monitor" and held is not None and t < t_enter:
+                # Once warned, stay warned until the hazard has cleared: the car has to be
+                # stopped for the hold time. A turning car's arrival estimate swings while it
+                # brakes, and a warning that blinks off mid-approach is worse than none.
+                car_speed = next(((s.velocity_metres_s[0] ** 2 + s.velocity_metres_s[1] ** 2) ** 0.5 for s in snapshots if s.track_id == 2), 0.0)
+                if car_speed >= CAR_STOPPED_MS:
+                    held_until = t + HOLD_S
+                if t < held_until:
+                    decision = {**held, "reasons": [*held["reasons"], "Held: the car has not stopped and the rider has not passed"]}
+            if decision["state"] != last_state:
+                events.append({"t": round(t, 1), "kind": decision["state"], "text": decision["reasons"][0]})
             amber = decision["state"] in ("caution", "conflict") and t < t_enter
             warning_event_id = None
             if amber:
@@ -223,6 +247,8 @@ class DemoRunner:
                     try:
                         warning = deliver_warning(JUNCTION_ID, CAMERA_ID, decision["state"], decision["reasons"], ttl_seconds=WARNING_TTL_S)
                         warning_event_id = warning["event_id"]
+                        if last_delivery < 0:
+                            events.append({"t": round(t, 1), "kind": "warning", "text": "Warning delivered to roadside sign and helmet relay"})
                         last_delivery = t
                     except (ValueError, OSError):
                         pass
@@ -234,6 +260,7 @@ class DemoRunner:
                             snapshot={"synthetic": True, "scenario": scenario_id, "run": run_index,
                                       "reasons": decision["reasons"], "inputs": decision["inputs"], "tracks": shown},
                         )["incident_id"]
+                        events.append({"t": round(t, 1), "kind": "incident", "text": "Incident opened for operator review"})
                     except (ValueError, OSError, KeyError):
                         incident_id = "unrecorded"
             last_state = decision["state"]
@@ -254,5 +281,7 @@ class DemoRunner:
                     "first_warning_t": first_amber,
                     "lead_time_s": None if first_amber is None else round(t_enter - first_amber, 2),
                     "incident_id": incident_id,
+                    "passed": t >= t_enter,
+                    "events": list(events),
                 }
             frame += 1
