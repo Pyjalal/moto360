@@ -55,6 +55,34 @@ def test_events_persist_and_paginate():
         assert len(client.get("/events").json()) == 2
 
 
+def test_scenario_replays_persisted_frames_and_recalculates_without_delivering():
+    with TestClient(main.app) as client:
+        response = client.post("/scenario-lab/record", json={"scenario_id": "V02"})
+        assert response.status_code == 201
+        event_id = response.json()["event_id"]
+        baseline = client.post("/scenario-lab/evaluate", json={"event_id": event_id}).json()
+        changed = client.post("/scenario-lab/evaluate", json={
+            "event_id": event_id, "track_id": 1, "speed_factor": 0.2, "warning_delay_s": 0.5,
+        }).json()
+        delayed = client.post("/scenario-lab/evaluate", json={
+            "event_id": event_id, "warning_delay_s": 0.5,
+        }).json()
+        assert baseline["synthetic"] is True
+        assert baseline["frames"][0]["decision"]["state"] == "conflict"
+        assert changed["frames"][0]["decision"]["state"] == "monitor"
+        assert delayed["warning_lead_s"] == pytest.approx(baseline["warning_lead_s"] - 0.5)
+        assert client.get("/scenario-lab/events").json()[0]["event_id"] == event_id
+        assert warning.current_warning() is None
+
+
+def test_stored_event_without_track_evidence_returns_explanation():
+    with TestClient(main.app) as client:
+        event = client.post("/events", json={"event_type": "note", "payload": {"message": "No footage"}}).json()
+        response = client.post("/scenario-lab/evaluate", json={"event_id": event["event_id"]})
+        assert response.status_code == 422
+        assert "no replayable" in response.json()["detail"].lower()
+
+
 def test_vision_status_when_idle():
     with TestClient(main.app) as client:
         resp = client.get("/vision/status")
