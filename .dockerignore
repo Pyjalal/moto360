@@ -1,0 +1,14 @@
+**/node_modules
+**/dist
+**/__pycache__
+**/.venv
+**/*.sqlite3*
+**/*.pt
+.git
+hardware
+pitch
+docs
+backend/tests
+data/*.mp4
+data/*.avi
+data/*.mov
