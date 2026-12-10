@@ -52,6 +52,14 @@ from incident import (
     record_action,
 )
 from prediction import Predictor, TrackSnapshot, TransparentPredictor
+from scenario_lab import (
+    Scene,
+    SceneRecordInput,
+    SceneSelection,
+    evaluate_scene,
+    recorded_scene,
+    simulated_scene,
+)
 from simulation import list_scenarios, run_scenario
 from vision import VisionPipeline, draw_tracks
 from warning import (
@@ -684,6 +692,66 @@ def sim_run(req: SimulationRunInput):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return result.to_dict()
+
+
+@app.get("/scenario-lab/events")
+def scene_events(before: int | None = Query(default=None, ge=1)):
+    with closing(connect()) as db:
+        rows = db.execute(
+            "SELECT event_id, event_type, sequence, recorded_at FROM events "
+            "WHERE (? IS NULL OR sequence < ?) ORDER BY sequence DESC LIMIT 50",
+            (before, before),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+@app.post("/scenario-lab/record", status_code=201)
+def scene_record(req: SceneRecordInput):
+    try:
+        if req.scenario_id and not (req.junction_id or req.camera_id):
+            scene = simulated_scene(req.scenario_id)
+        elif req.junction_id and req.camera_id and not req.scenario_id:
+            config = load_junction(req.junction_id, req.camera_id)
+            if not config or not config.get("calibration"):
+                raise ValueError("Save a calibrated junction for this camera first.")
+            status = session.status()
+            if not status["running"] or status["camera_id"] != req.camera_id:
+                raise ValueError("Start the vision session for this camera first.")
+            data = config["calibration"]
+            calibration = CalibrationResult(np.array(data["homography"]).reshape(3, 3), data["reprojection_error"])
+            histories = session.tracks()
+            if not histories:
+                raise ValueError("No tracks have been recorded by this camera.")
+            scene = recorded_scene(
+                config, histories, lambda obs: _observations_to_snapshots(obs, calibration),
+                status["frame_fresh"] and status["state"] != "unavailable",
+            )
+        else:
+            raise ValueError("Select one simulation or one saved camera.")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return append_event(EventInput(event_type="scenario_recording", payload={"scene": scene.model_dump(mode="json")}))
+
+
+@app.post("/scenario-lab/evaluate")
+def scene_evaluate(req: SceneSelection):
+    if bool(req.scenario_id) == bool(req.event_id):
+        raise HTTPException(status_code=422, detail="Select one simulation or stored event.")
+    try:
+        if req.scenario_id:
+            scene = simulated_scene(req.scenario_id)
+        else:
+            with closing(connect()) as db:
+                row = db.execute("SELECT * FROM events WHERE event_id = ?", (req.event_id,)).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Stored event not found.")
+            payload = serialize(row)["payload"]
+            if "scene" not in payload:
+                raise ValueError("This event has no replayable calibrated track evidence.")
+            scene = Scene.model_validate(payload["scene"])
+        return evaluate_scene(scene, req, TransparentPredictor())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 # Connectivity and latency measurement (M07 5G Control Centre)
