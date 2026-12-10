@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { PageHeader } from './PageHeader'
 import { StatePanel } from './StatePanel'
-import { describeError } from './api'
+import { API_BASE, describeError } from './api'
+import { PlaybackControls } from './PlaybackControls'
+import type { PlaybackCommand, PlaybackStatus } from './PlaybackControls'
 
-interface VisionStatus {
+interface VisionStatus extends PlaybackStatus {
   state: string
   reasons: string[]
   fps: number
@@ -14,6 +16,10 @@ interface VisionStatus {
   running: boolean
   source: string | null
   camera_id: string
+  has_frame?: boolean
+  session_id?: string
+  segment_id?: number
+  frame_sequence?: number | null
 }
 
 const IDLE_STATUS: VisionStatus = {
@@ -45,7 +51,6 @@ const IDLE_PREDICTION: Prediction = {
 const NO_DECISION: Prediction = { state: 'unavailable', reasons: ['No decision received from the backend'], inputs: {} }
 const NO_PIPELINE_REASON = 'No pipeline status received from the backend'
 
-const API_BASE = import.meta.env.DEV ? `${window.location.protocol}//${window.location.hostname}:8000` : ''
 const STATUS_POLL_MS = 500
 const CONNECT_TIMEOUT_MS = 5000
 const RECONNECT_DELAY_MS = 2000
@@ -69,13 +74,41 @@ export function LiveIntelligence() {
   const [prediction, setPrediction] = useState<Prediction>(IDLE_PREDICTION)
   const [hasStatus, setHasStatus] = useState(false)
   const [backendConnected, setBackendConnected] = useState(false)
-  const [source, setSource] = useState('')
-  const [cameraId, setCameraId] = useState('CAM 01')
+  const [source, setSource] = useState(() => sessionStorage.getItem('moto360-video-source') ?? '')
+  const [cameraId, setCameraId] = useState(() => sessionStorage.getItem('moto360-camera-id') ?? 'CAM 01')
+  const [sources, setSources] = useState<{ name: string; source: string }[]>([])
+  const [demonstration, setDemonstration] = useState(false)
+  const [overlay, setOverlay] = useState(true)
+  const [controlBusy, setControlBusy] = useState(false)
+  const [streamAttempt, setStreamAttempt] = useState(0)
+  const [streamFailed, setStreamFailed] = useState(false)
   const [starting, setStarting] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const imgRef = useRef<HTMLImageElement>(null)
+  const screenRef = useRef<HTMLDivElement>(null)
   const wsRef = useRef<WebSocket | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch(`${API_BASE}/vision/sources`, { signal: controller.signal }).then(async (response) => {
+      if (response.ok && !controller.signal.aborted) setSources(await response.json())
+    }).catch(() => { /* A local source path still works when the catalogue is unavailable. */ })
+    return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
+    sessionStorage.setItem('moto360-camera-id', cameraId)
+    if (!/^rtsps?:/i.test(source)) sessionStorage.setItem('moto360-video-source', source)
+  }, [cameraId, source])
+
+  useEffect(() => {
+    if (!streamFailed || !backendConnected) return
+    const timer = window.setTimeout(() => {
+      setStreamAttempt((value) => value + 1)
+      setStreamFailed(false)
+    }, 1000)
+    return () => window.clearTimeout(timer)
+  }, [streamFailed, backendConnected])
 
   useEffect(() => {
     let disposed = false
@@ -142,12 +175,13 @@ export function LiveIntelligence() {
       const resp = await fetch(`${API_BASE}/vision/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ source: source.trim(), camera_id: cameraId.trim() }),
+        body: JSON.stringify({ source: source.trim(), camera_id: cameraId.trim(), demonstration }),
       })
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({}))
         throw new Error(body.detail || `HTTP ${resp.status}`)
       }
+      setStatus(await resp.json())
     } catch (e) {
       setError(describeError(e, 'Failed to start vision pipeline'))
     } finally {
@@ -168,6 +202,40 @@ export function LiveIntelligence() {
     }
   }
 
+  const controlPlayback = async (request: PlaybackCommand) => {
+    setControlBusy(true)
+    setError(null)
+    try {
+      const response = await fetch(`${API_BASE}/vision/playback`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `HTTP ${response.status}`)
+      setStatus(data)
+    } catch (err) {
+      setError(describeError(err, 'Could not change playback'))
+    } finally {
+      setControlBusy(false)
+    }
+  }
+
+  const uploadMedia = async (file: File) => {
+    setControlBusy(true)
+    setError(null)
+    try {
+      const response = await fetch(`${API_BASE}/vision/upload`, {
+        method: 'POST', headers: { 'Content-Type': 'video/mp4' }, body: file,
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `HTTP ${response.status}`)
+      setSource(data.source)
+    } catch (err) {
+      setError(describeError(err, 'Could not upload the clip'))
+    } finally {
+      setControlBusy(false)
+    }
+  }
+
   // Data is only shown while it is fresh: backend connected and a status received.
   const fresh = backendConnected && hasStatus
   const decision = fresh ? prediction : NO_DECISION
@@ -175,14 +243,16 @@ export function LiveIntelligence() {
   const decisionTone = toneOf(decision.state)
   const pipelineTone = unavailable ? 'unavailable' : toneOf(status.state)
   const pipelineReasons = fresh && status.reasons.length > 0 ? status.reasons : [NO_PIPELINE_REASON]
-  const streamUrl = `${API_BASE}/vision/stream`
+  const streamUrl = `${API_BASE}/vision/stream?overlay=${overlay}&session=${status.session_id ?? ''}&segment=${status.segment_id ?? ''}&attempt=${streamAttempt}`
 
   // Explicit feed state: live, or one of loading / empty / unavailable.
-  const feedLive = fresh && status.running && status.state !== 'unavailable'
+  const feedLive = fresh && (status.has_frame ?? (status.running && status.frame_fresh))
   const feedState = feedLive ? 'live'
     : !backendConnected ? 'unavailable'
     : !hasStatus ? 'waiting'
-    : status.running ? 'starting'
+    : status.playback === 'error' ? 'error'
+    : status.playback === 'loading' || (status.running && !status.playback) ? 'starting'
+    : status.playback === 'seeking' || status.playback === 'buffering' ? 'buffering'
     : 'empty'
 
   const feedPanel = (() => {
@@ -193,12 +263,17 @@ export function LiveIntelligence() {
         return <StatePanel kind="loading" title="Waiting for pipeline status…" compact />
       case 'starting':
         return <StatePanel kind="loading" title="Initialising pipeline…" compact />
+      case 'buffering':
+        return <StatePanel kind="loading" title={status.playback === 'seeking' ? 'Seeking video…' : 'Waiting for camera frames…'} compact />
+      case 'error':
+        return <StatePanel kind="error" title="Source unavailable" compact description={status.reasons[0]} />
       default:
         return <StatePanel kind="empty" title="No video source" compact description="Enter a path below and press Start." />
     }
   })()
 
-  const value = (v: number, digits: number) => (fresh ? v.toFixed(digits) : NO_VALUE)
+  const measured = fresh && (status.frame_fresh || status.playback === 'playing')
+  const value = (v: number | null | undefined, digits: number) => (measured && v != null ? v.toFixed(digits) : NO_VALUE)
 
   return (
     <>
@@ -232,13 +307,21 @@ export function LiveIntelligence() {
         <section className="panel feed-panel" aria-label="Live camera feed">
           <div className="panel-header">
             <h2>Camera feed</h2>
-            {feedLive && <span className="state-chip tone-monitor">Live</span>}
+            {fresh && status.playback && <span className="state-chip">{status.playback.toUpperCase()}</span>}
           </div>
-          <div className="vision-feed">
-            {feedLive ? (
-              <img ref={imgRef} src={streamUrl} alt="Live camera feed with detection overlays" />
+          <div className="vision-feed" ref={screenRef}>
+            {feedLive && !streamFailed ? (
+              <img src={streamUrl} alt={overlay ? 'Live camera feed with detection overlays' : 'Unannotated camera feed'}
+                onError={() => setStreamFailed(true)} />
+            ) : feedLive ? (
+              <StatePanel kind="loading" title="Reconnecting to the frame stream…" compact />
             ) : feedPanel}
           </div>
+          {(status.running || status.playback === 'ended') && status.playback && (
+            <PlaybackControls status={status} command={(request) => void controlPlayback(request)}
+              stop={() => void stopVision()} busy={controlBusy || stopping} overlay={overlay} setOverlay={setOverlay}
+              fullscreen={() => { void screenRef.current?.requestFullscreen().catch(() => setError('Fullscreen is unavailable in this browser.')) }} />
+          )}
           <div className="vision-controls" id="live-camera-controls">
             <label htmlFor="live-camera-id">Camera ID for this source</label>
             <input id="live-camera-id" className="input" value={status.running ? status.camera_id : cameraId}
@@ -254,14 +337,25 @@ export function LiveIntelligence() {
                 placeholder="e.g. /path/to/footage.mp4 or rtsp://camera/stream"
                 disabled={status.running}
               />
-              {status.running ? (
-                <button id="stop-vision" onClick={stopVision} disabled={stopping} className="btn btn-stop">Stop</button>
-              ) : (
+              {!status.running && status.playback !== 'ended' && (
                 <button onClick={startVision} disabled={starting || !source.trim() || !cameraId.trim()} className="btn btn-start">
                   {starting ? 'Starting...' : 'Start'}
                 </button>
               )}
             </div>
+            {!status.running && status.playback !== 'ended' && (
+              <div className="playback-actions">
+                {sources.length > 0 && <label>Local footage <select value={sources.some((item) => item.source === source) ? source : ''}
+                  onChange={(event) => setSource(event.target.value)}>
+                  <option value="">Choose an MP4</option>
+                  {sources.map((item) => <option key={item.source} value={item.source}>{item.name}</option>)}
+                </select></label>}
+                <label>Browse MP4 <input type="file" accept=".mp4,video/mp4" disabled={controlBusy}
+                  onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file) }} /></label>
+                <label><input type="checkbox" checked={demonstration} disabled={/^rtsps?:/i.test(source)}
+                  onChange={(event) => setDemonstration(event.target.checked)} /> Demonstration MP4 (loops by default)</label>
+              </div>
+            )}
             {error && <p className="vision-error" role="alert">{error}</p>}
           </div>
         </section>
@@ -272,8 +366,10 @@ export function LiveIntelligence() {
             <span className={`state-chip tone-${pipelineTone}`}>{unavailable ? 'SYSTEM UNAVAILABLE' : 'MONITORING'}</span>
           </div>
           <dl className="metric-grid">
-            <div className="metric-tile"><dt>FPS</dt><dd>{value(status.fps, 1)}</dd></div>
-            <div className="metric-tile"><dt>Latency</dt><dd>{fresh ? `${status.processing_latency_ms.toFixed(0)} ms` : NO_VALUE}</dd></div>
+            <div className="metric-tile"><dt>Source FPS</dt><dd>{value(status.source_fps, 1)}</dd></div>
+            <div className="metric-tile"><dt>Inference throughput (FPS)</dt><dd>{value(status.fps, 1)}</dd></div>
+            <div className="metric-tile"><dt>Inference latency</dt><dd>{measured ? `${status.processing_latency_ms.toFixed(0)} ms` : NO_VALUE}</dd></div>
+            <div className="metric-tile"><dt>Effective playback</dt><dd>{measured && status.effective_speed != null ? `${status.effective_speed}×` : NO_VALUE}</dd></div>
             <div className="metric-tile"><dt>Active tracks</dt><dd>{value(status.active_tracks, 0)}</dd></div>
             <div className="metric-tile"><dt>Lost tracks</dt><dd>{value(status.lost_tracks, 0)}</dd></div>
             <div className="metric-tile"><dt>Frame fresh</dt><dd>{fresh ? (status.frame_fresh ? 'Yes' : 'No') : NO_VALUE}</dd></div>

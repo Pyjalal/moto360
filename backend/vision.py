@@ -23,7 +23,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -67,6 +67,7 @@ class Observation:
     bbox_px: tuple[int, int, int, int]
     # Internal capture epoch (seconds) for liveness; not serialised.
     capture_epoch: float = 0.0
+    media_s: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         left, top, right, bottom = self.bbox_px
@@ -77,6 +78,7 @@ class Observation:
             "class": self.cls,
             "confidence": round(self.confidence, 4),
             "bbox_px": [left, top, right, bottom],
+            "media_s": self.media_s,
         }
 
 
@@ -150,6 +152,8 @@ class VisionPipeline:
         self.stale_threshold = stale_threshold
         self._model = YOLO(model)
         self._tracks: dict[int, TrackState] = {}
+        self._archive: list[dict[str, Any]] = []
+        self._lifecycle: dict[int, str] = {}
         self._last_capture_epoch: float = 0.0
         self._frame_count = 0
         self._fps_accum: list[float] = []
@@ -177,7 +181,9 @@ class VisionPipeline:
             yield index, frame
             index += 1
 
-    def process_frame(self, frame: Any, capture_epoch: float | None = None) -> tuple[list[Observation], VisionStatus]:
+    def process_frame(
+        self, frame: Any, capture_epoch: float | None = None, *, media_s: float | None = None,
+    ) -> tuple[list[Observation], VisionStatus]:
         """Run YOLO detection + ByteTrack on one BGR frame.
 
         Returns observations for this frame and a status snapshot.  Timing
@@ -209,8 +215,11 @@ class VisionPipeline:
                 self._fps_accum.pop(0)
 
         observations = self._extract_observations(results, capture_epoch)
+        if media_s is not None:
+            observations = [replace(obs, media_s=media_s) for obs in observations]
         now = time.time()
         self._update_tracks(observations, now)
+        self._retire_tracks(observations, media_s if media_s is not None else capture_epoch, frame.shape[:2])
         return observations, self._status(now)
 
     def _extract_observations(self, results: Iterable[Any], capture_epoch: float) -> list[Observation]:
@@ -251,17 +260,57 @@ class VisionPipeline:
                 self._tracks[obs.track_id] = track
             track.add(obs)
 
+    @staticmethod
+    def _outward(track: TrackState, width: int, height: int) -> bool:
+        if len(track.observations) < 2:
+            return False
+        prev, last = [obs.bbox_px for obs in track.observations[-2:]]
+        a, b, c, d = last
+        dx = a + c - prev[0] - prev[2]
+        dy = b + d - prev[1] - prev[3]
+        return bool(
+            (a < width * 0.035 and dx < -1) or (c > width * 0.965 and dx > 1)
+            or (b < height * 0.035 and dy < -1) or (d > height * 0.965 and dy > 1)
+        )
+
+    def _retire_tracks(self, observations, clock, dimensions):
+        current = {obs.track_id for obs in observations}
+        h, w = dimensions
+        self._lifecycle = {}
+        for track_id, track in list(self._tracks.items()):
+            last = track.observations[-1]
+            age = clock - (last.media_s if last.media_s is not None else last.capture_epoch)
+            if track_id in current:
+                self._lifecycle[track_id] = "active"
+            elif self._outward(track, w, h) or age >= 2.0:
+                disposition = "exited" if self._outward(track, w, h) else "archived"
+                self._archive.append(self._track_dict(track, disposition))
+                del self._archive[:-64]
+                del self._tracks[track_id]
+            else:
+                self._lifecycle[track_id] = "occluded" if age < 0.35 else "lost"
+        # An overloaded tracker cannot claim safe visibility.
+        self._overflow = len(self._tracks) > 256
+        if self._overflow:
+            for track_id in list(self._tracks)[:-256]:
+                del self._tracks[track_id]
+                self._lifecycle.pop(track_id, None)
+
     def _status(self, now: float) -> VisionStatus:
         """Build a status snapshot from current pipeline state."""
         frame_fresh = bool(self._last_capture_epoch) and (now - self._last_capture_epoch) <= self.stale_threshold
-        active = sum(1 for t in self._tracks.values() if not t.is_lost)
-        lost = sum(1 for t in self._tracks.values() if t.is_lost)
+        active = sum(state == "active" for state in self._lifecycle.values())
+        lost = sum(state in {"occluded", "lost"} for state in self._lifecycle.values())
 
         reasons: list[str] = []
         if not frame_fresh:
             reasons.append("Frame is stale")
         if lost > 0:
-            reasons.append(f"{lost} track(s) lost")
+            reasons.append(f"{lost} track(s) temporarily occluded or unexpectedly lost")
+        if getattr(self, "_overflow", False):
+            reasons.append("Track capacity exceeded")
+        if any(len(self._tracks[tid].observations) < 2 for tid, state in self._lifecycle.items() if state == "active"):
+            reasons.append("Waiting for consecutive track observations")
         if self._frame_count == 0:
             reasons.append("No frames processed yet")
 
@@ -280,18 +329,18 @@ class VisionPipeline:
 
     def get_tracks(self) -> list[dict[str, Any]]:
         """Return all tracks with their observation history."""
-        tracks: list[dict[str, Any]] = []
-        for track in sorted(self._tracks.values(), key=lambda t: t.track_id):
-            tracks.append(
-                {
-                    "track_id": track.track_id,
-                    "class": track.cls,
-                    "observations": [obs.to_dict() for obs in track.observations],
-                    "last_seen": datetime.fromtimestamp(track.last_seen, tz=UTC).isoformat() if track.last_seen else None,
-                    "is_lost": track.is_lost,
-                }
-            )
-        return tracks
+        active = [self._track_dict(track, self._lifecycle.get(track.track_id, "active"))
+                  for track in sorted(self._tracks.values(), key=lambda t: t.track_id)]
+        return [*self._archive, *active]
+
+    @staticmethod
+    def _track_dict(track: TrackState, state: str) -> dict:
+        return {
+            "track_id": track.track_id, "class": track.cls, "status": state,
+            "observations": [obs.to_dict() for obs in track.observations],
+            "last_seen": datetime.fromtimestamp(track.last_seen, tz=UTC).isoformat(),
+            "is_lost": state in {"occluded", "lost"},
+        }
 
     def get_observations(self) -> list[dict[str, Any]]:
         """Return the latest observation per active track."""
@@ -304,6 +353,11 @@ class VisionPipeline:
     def reset(self) -> None:
         """Clear all tracks and counters (e.g. when switching sources)."""
         self._tracks.clear()
+        self._archive.clear()
+        self._lifecycle.clear()
+        self._overflow = False
+        for tracker in getattr(getattr(self._model, "predictor", None), "trackers", ()):
+            tracker.reset()
         self._frame_count = 0
         self._fps_accum.clear()
         self._latency_accum.clear()

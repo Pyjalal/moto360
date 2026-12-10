@@ -1,25 +1,25 @@
 import json
 import os
 import sqlite3
-import threading
 import time
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
-import cv2
 import numpy as np
 from fastapi import (
     FastAPI,
     HTTPException,
     Query,
+    Request,
     Response,
     WebSocket,
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -55,6 +55,7 @@ from incident import (
     record_action,
 )
 from intervention import InterventionInput, compare_intervention
+from playback import VisionSession
 from prediction import Predictor, TrackSnapshot, TransparentPredictor
 from readiness import ReadinessInput, assess_camera
 from scenario_lab import (
@@ -67,7 +68,6 @@ from scenario_lab import (
 )
 from simulation import list_scenarios, run_scenario
 from validation.performance import evaluate_holdout, summarize_recorded_transport
-from vision import VisionPipeline, draw_tracks
 from warning import (
     acknowledge,
     current_warning,
@@ -133,179 +133,27 @@ def query_events(after: int = Query(default=0, ge=0), limit: int = Query(default
 # Vision session management
 
 
-class VisionSession:
-    """Manages a background vision pipeline reading from a video source.
-
-    The session runs the pipeline in a daemon thread, processing frames as
-    fast as the source provides them.  The latest annotated JPEG and status
-    snapshot are kept in memory for MJPEG streaming and WebSocket consumers.
-    """
-
-    def __init__(self) -> None:
-        self.pipeline: VisionPipeline | None = None
-        self._thread: threading.Thread | None = None
-        self._stop = threading.Event()
-        self._lock = threading.Lock()
-        self._latest_jpeg: bytes | None = None
-        self._latest_status: dict[str, Any] = {
-            "state": "unavailable",
-            "reasons": ["No video source configured"],
-            "fps": 0.0,
-            "processing_latency_ms": 0.0,
-            "frame_fresh": False,
-            "active_tracks": 0,
-            "lost_tracks": 0,
-        }
-        self._latest_observations: list[dict[str, Any]] = []
-        self._capture_epoch: float | None = None
-        self._frame_size: tuple[int, int] | None = None
-        self._started_at: str | None = None
-        self.source: str | None = None
-        self.camera_id: str = "cam-001"
-
-    @property
-    def is_running(self) -> bool:
-        return self._thread is not None and self._thread.is_alive()
-
-    def start(self, source: str, camera_id: str = "cam-001") -> None:
-        if self.is_running:
-            raise RuntimeError("Vision session is already running; stop it first")
-        self.pipeline = VisionPipeline(camera_id=camera_id)
-        self.source = source
-        self.camera_id = camera_id
-        with self._lock:
-            self._capture_epoch = None
-            self._frame_size = None
-            self._latest_jpeg = None
-            self._latest_observations = []
-            self._started_at = datetime.now(UTC).isoformat()
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-            self._thread = None
-        self.pipeline = None
-        self.source = None
-        with self._lock:
-            self._latest_jpeg = None
-            self._latest_status = {
-                "state": "unavailable",
-                "reasons": ["Vision session stopped"],
-                "fps": 0.0,
-                "processing_latency_ms": 0.0,
-                "frame_fresh": False,
-                "active_tracks": 0,
-                "lost_tracks": 0,
-            }
-            self._latest_observations = []
-            self._capture_epoch = None
-            self._frame_size = None
-            self._started_at = None
-
-    def _run(self) -> None:
-        cap = VisionPipeline.open_source(self.source)
-        try:
-            for _, frame in VisionPipeline.iter_frames(cap):
-                if self._stop.is_set():
-                    break
-                capture_epoch = time.time()
-                observations, status = self.pipeline.process_frame(frame, capture_epoch)
-                annotated = draw_tracks(frame.copy(), observations)
-                ok, buf = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 70])
-                with self._lock:
-                    if ok:
-                        self._latest_jpeg = buf.tobytes()
-                    self._latest_status = status.to_dict()
-                    self._latest_observations = [obs.to_dict() for obs in observations]
-                    self._capture_epoch = capture_epoch
-                    self._frame_size = (frame.shape[1], frame.shape[0])
-                # For RTSP (infinite stream), pace to ~30 FPS max.
-                time.sleep(1.0 / 30)
-        except (ValueError, OSError, RuntimeError):
-            with self._lock:
-                self._latest_status = {
-                    "state": "unavailable",
-                    "reasons": ["Vision pipeline error"],
-                    "fps": 0.0,
-                    "processing_latency_ms": 0.0,
-                    "frame_fresh": False,
-                    "active_tracks": 0,
-                    "lost_tracks": 0,
-                }
-        finally:
-            cap.release()
-
-    def status(self) -> dict[str, Any]:
-        with self._lock:
-            result = dict(self._latest_status)
-            capture_epoch = self._capture_epoch
-            result["started_at"] = self._started_at
-        running = self.is_running
-        pipeline = self.pipeline
-        if not running or pipeline is None:
-            result["state"] = "unavailable"
-            result["frame_fresh"] = False
-            if result["reasons"] == ["Monitoring"]:
-                result["reasons"] = ["Vision session is not running"]
-        elif capture_epoch is None or time.time() - capture_epoch > pipeline.stale_threshold:
-            result["state"] = "unavailable"
-            result["frame_fresh"] = False
-            result["reasons"] = ["No fresh camera frame"]
-        result["source"] = self.source
-        result["camera_id"] = self.camera_id
-        result["running"] = running
-        return result
-
-    def tracks(self) -> list[dict[str, Any]]:
-        if self.pipeline is None:
-            return []
-        return self.pipeline.get_tracks()
-
-    def latest_observations(self) -> list[dict[str, Any]]:
-        with self._lock:
-            return list(self._latest_observations)
-
-    def latest_jpeg(self) -> bytes | None:
-        with self._lock:
-            return self._latest_jpeg
-
-    def readiness_evidence(self, camera_id: str) -> dict[str, Any]:
-        with self._lock:
-            if camera_id != self.camera_id or self._capture_epoch is None:
-                return {}
-            age = max(0, time.time() - self._capture_epoch)
-            pipeline = self.pipeline
-            fresh = (
-                self.is_running and pipeline is not None and age <= pipeline.stale_threshold
-                and self._latest_status["frame_fresh"]
-            )
-            return {
-                **self._latest_status,
-                "frame_fresh": fresh,
-                "frame_age_ms": round(age * 1000),
-                "frame_size": self._frame_size,
-            }
-
-
 session = VisionSession()
 
 
 class VisionStartInput(BaseModel):
     source: str = Field(min_length=1, description="MP4 file path or RTSP URL")
     camera_id: str = Field(default="cam-001", min_length=1)
+    speed: Literal[0.25, 0.5, 1, 1.5, 2] = 1
+    loop: bool | None = None
+    demonstration: bool = False
 
 
 @app.post("/vision/start")
 def vision_start(req: VisionStartInput):
     try:
-        session.start(req.source, req.camera_id)
+        session.start(req.source, req.camera_id, speed=req.speed,
+                      loop=req.demonstration if req.loop is None else req.loop, demonstration=req.demonstration)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return {"source": req.source, "camera_id": req.camera_id, "running": True}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return session.status()
 
 
 @app.post("/vision/stop")
@@ -319,18 +167,87 @@ def vision_status():
     return session.status()
 
 
+class PlaybackInput(BaseModel):
+    action: Literal["pause", "resume", "seek", "restart", "configure"]
+    position_s: float | None = Field(default=None, ge=0, le=86400)
+    speed: Literal[0.25, 0.5, 1, 1.5, 2] | None = None
+    loop: bool | None = None
+
+
+@app.post("/vision/playback")
+def vision_playback(req: PlaybackInput):
+    try:
+        return session.control(**req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+
+
+@app.get("/vision/sources")
+def vision_sources():
+    return [
+        {"name": path.name, "source": str(path)}
+        for path in sorted(DATA_DIR.glob("*.mp4"))
+        if path.is_file()
+    ]
+
+
+@app.post("/vision/upload", status_code=201)
+async def upload_vision_source(request: Request):
+    if request.client is None or request.client.host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(status_code=403, detail="Choose or upload footage on the laptop.")
+    if request.headers.get("content-type", "").split(";")[0] != "video/mp4":
+        raise HTTPException(status_code=415, detail="Upload an MP4 file.")
+    # One bounded upload on disk. The laptop can select other files from data/.
+    path = DATA_DIR / ".uploading"
+    uploaded = DATA_DIR / "browser-upload.mp4"
+    if session.is_running and session.source == str(uploaded):
+        raise HTTPException(status_code=409, detail="Stop the current upload before replacing it.")
+    size = 0
+    try:
+        file = path.open("xb")
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail="An upload is already in progress.") from exc
+    try:
+        with file:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="Upload is limited to 100 MiB. Use a local path for larger clips.")
+                file.write(chunk)
+        with path.open("rb") as header:
+            if header.read(8)[4:] != b"ftyp":
+                raise HTTPException(status_code=422, detail="The selected file is not an MP4.")
+        path.replace(uploaded)
+    finally:
+        path.unlink(missing_ok=True)
+    return {"name": "Uploaded MP4", "source": str(uploaded)}
+
+
 @app.get("/vision/tracks")
 def vision_tracks():
     return session.tracks()
 
 
 @app.get("/vision/stream")
-def vision_stream():
-    """MJPEG stream of the live annotated video feed."""
+def vision_stream(overlay: bool = True):
+    if session.latest_jpeg() is None:
+        return Response(status_code=503, content="No video stream available")
+    return StreamingResponse(
+        session.mjpeg(overlay), media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/vision/frame")
+def vision_frame():
     jpeg = session.latest_jpeg()
     if jpeg is None:
-        return Response(status_code=503, content="No video stream available")
-    return Response(content=jpeg, media_type="image/jpeg")
+        return Response(status_code=503, content="No video frame available")
+    return Response(content=jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.websocket("/ws")
@@ -496,7 +413,8 @@ def _observations_to_snapshots(
             if len(box) < 4:
                 continue
             try:
-                ts = datetime.fromisoformat(obs.get("observed_at", "")).timestamp()
+                media_s = obs.get("media_s")
+                ts = media_s if media_s is not None else datetime.fromisoformat(obs.get("observed_at", "")).timestamp()
             except (ValueError, OSError):
                 continue
             mx, my = calibration.pixel_to_metres((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
@@ -546,13 +464,13 @@ def _current_prediction() -> dict[str, Any]:
         homography=np.array(calib_data["homography"]).reshape(3, 3),
         reprojection_error=calib_data["reprojection_error"],
     )
-    observations = session.latest_observations()
+    observations = session.prediction_observations()
     tracks = _observations_to_snapshots(observations, calib)
     decision = predictor.predict(tracks, junction, status.get("frame_fresh", False))
     result = decision.to_dict()
     # Product rule 4: immediate caution never waits for operator action.
     # Auto-deliver a warning when the decision is caution or conflict.
-    if result["state"] in ("caution", "conflict"):
+    if status["kind"] == "live" and result["state"] in ("caution", "conflict"):
         try:
             deliver_warning(
                 junction_id=j["junction_id"],
@@ -577,7 +495,7 @@ def prediction_evaluate(req: PredictionInput):
         homography=np.array(calib_data["homography"]).reshape(3, 3),
         reprojection_error=calib_data["reprojection_error"],
     )
-    observations = session.latest_observations()
+    observations = session.prediction_observations()
     tracks = _observations_to_snapshots(observations, calib)
     status = session.status()
     decision = predictor.predict(tracks, junction, status.get("frame_fresh", False))
