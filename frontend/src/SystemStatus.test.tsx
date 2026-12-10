@@ -4,7 +4,14 @@ import { SystemStatusPill } from './SystemStatus'
 
 afterEach(cleanup)
 
-const okResponse = { ok: true, json: async () => ({ status: 'ok' }) }
+const okResponse = { ok: true, json: async () => ({ api_contract: 1, modules: { insights: { available: true }, camera: { available: true } } }) }
+
+test('distinguishes a reachable process serving the wrong API', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })))
+  render(<SystemStatusPill />)
+  expect(await screen.findByText('API MISMATCH')).toBeTruthy()
+  expect(screen.getByText('Restart the backend from this checkout')).toBeTruthy()
+})
 
 test('starts in a checking state before the backend answers', async () => {
   let release: (value: unknown) => void = () => {}

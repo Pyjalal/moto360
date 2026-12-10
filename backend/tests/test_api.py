@@ -42,6 +42,21 @@ def test_health_and_websocket():
             assert msg["status"]["state"] == "unavailable"
 
 
+def test_runtime_reports_lab_contract_and_alerts_on_missing_evaluation_fixture(monkeypatch, tmp_path):
+    import main
+
+    with TestClient(main.app) as client:
+        result = client.get("/runtime")
+        assert result.status_code == 200
+        assert result.json()["api_contract"] == 1
+        assert result.json()["modules"]["safety_lab"]["available"] is True
+        monkeypatch.setattr(main, "PERFORMANCE_FIXTURE", tmp_path / "missing.csv")
+        assert client.get("/runtime").json()["modules"]["insights"]["available"] is False
+        report = client.get("/performance-lab/report")
+        assert report.status_code == 503
+        assert "holdout" in report.json()["detail"].lower()
+
+
 def test_events_persist_and_paginate():
     with TestClient(main.app) as client:
         first = client.post("/events", json={"event_type": "observation", "payload": {"value": 1}})

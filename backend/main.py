@@ -19,7 +19,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -67,7 +67,9 @@ from scenario_lab import (
     simulated_scene,
 )
 from simulation import list_scenarios, run_scenario
+from validation.performance import FIXTURE as PERFORMANCE_FIXTURE
 from validation.performance import evaluate_holdout, summarize_recorded_transport
+from vision import YOLO
 from warning import (
     acknowledge,
     current_warning,
@@ -108,6 +110,24 @@ def serialize(row):
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+WEB_DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+
+
+@app.get("/runtime")
+def runtime_status(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "api_contract": 1,
+        "revision": os.environ.get("MOTO360_REVISION"),
+        "modules": {
+            "safety_lab": {"available": True},
+            "insights": {"available": PERFORMANCE_FIXTURE.is_file()},
+            "camera": {"available": YOLO is not None, "configured_junctions": len(list_junctions()),
+                       "local_mp4s": len(list(PERFORMANCE_FIXTURE.parent.glob("*.mp4")))},
+        },
+    }
 
 
 @app.post("/events", status_code=201)
@@ -780,7 +800,12 @@ def intervention_compare(req: InterventionInput):
 
 @app.get("/performance-lab/report")
 def performance_report(response: Response, include_evidence: bool = False):
-    controlled = evaluate_holdout()
+    if not PERFORMANCE_FIXTURE.is_file():
+        raise HTTPException(status_code=503, detail="The frozen performance holdout is missing. Restore data/performance-heldout-v1.csv from the repository.")
+    try:
+        controlled = evaluate_holdout()
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="The performance holdout could not be loaded or validated.") from exc
     if not include_evidence:
         controlled = {
             **{key: value for key, value in controlled.items() if key != "cases"},
@@ -866,3 +891,22 @@ def connectivity_measure(req: MeasureDeliveryInput):
 _companion = Path(__file__).resolve().parent.parent / "companion"
 if _companion.is_dir():
     app.mount("/companion", StaticFiles(directory=_companion, html=True), name="companion")
+
+
+if (WEB_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=WEB_DIST / "assets"), name="frontend-assets")
+
+
+@app.get("/", include_in_schema=False)
+@app.get("/sites", include_in_schema=False)
+@app.get("/safety-lab", include_in_schema=False)
+@app.get("/insights", include_in_schema=False)
+@app.get("/connectivity", include_in_schema=False)
+@app.get("/roadside-display", include_in_schema=False)
+@app.get("/operator-workflow", include_in_schema=False)
+@app.get("/live-demo", include_in_schema=False)
+def frontend():
+    index = WEB_DIST / "index.html"
+    if not index.is_file():
+        raise HTTPException(status_code=503, detail="Build the frontend first with npm --prefix frontend run build.")
+    return FileResponse(index, headers={"Cache-Control": "no-cache"})

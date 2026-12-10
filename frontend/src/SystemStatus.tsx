@@ -1,22 +1,23 @@
 import { useEffect, useState } from 'react'
+import { API_BASE } from './api'
 
-export type BackendHealth = 'checking' | 'online' | 'unavailable'
+export type BackendHealth = 'checking' | 'online' | 'unavailable' | 'incompatible' | 'limited'
 
-const API_BASE = import.meta.env.DEV ? `${window.location.protocol}//${window.location.hostname}:8000` : ''
 const DEFAULT_POLL_MS = 5000
 const PROBE_TIMEOUT_MS = 2500
 
-/** Ask the backend /health endpoint. Any failure (network, timeout, bad payload) is "unavailable". */
-async function probeBackend(): Promise<boolean> {
+async function probeBackend(): Promise<BackendHealth> {
   const controller = new AbortController()
   const timer = window.setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS)
   try {
-    const resp = await fetch(`${API_BASE}/health`, { signal: controller.signal, cache: 'no-store' })
-    if (!resp.ok) return false
-    const body: unknown = await resp.json()
-    return typeof body === 'object' && body !== null && (body as { status?: unknown }).status === 'ok'
+    const resp = await fetch(`${API_BASE}/runtime`, { signal: controller.signal, cache: 'no-store' })
+    if (resp.status === 404) return 'incompatible'
+    if (!resp.ok) return 'unavailable'
+    const body = await resp.json()
+    if (body?.api_contract !== 1) return 'incompatible'
+    return body.modules?.insights?.available && body.modules?.camera?.available ? 'online' : 'limited'
   } catch {
-    return false
+    return 'unavailable'
   } finally {
     window.clearTimeout(timer)
   }
@@ -30,9 +31,9 @@ export function useBackendHealth(pollIntervalMs: number = DEFAULT_POLL_MS): Back
     let mounted = true
     let timer: number | undefined
     const check = async () => {
-      const reachable = await probeBackend()
+      const result = await probeBackend()
       if (!mounted) return
-      setHealth(reachable ? 'online' : 'unavailable')
+      setHealth(result)
       timer = window.setTimeout(check, pollIntervalMs)
     }
     void check()
@@ -49,6 +50,8 @@ const LABELS: Record<BackendHealth, { title: string; detail: string }> = {
   checking: { title: 'CHECKING', detail: 'Contacting backend' },
   online: { title: 'ONLINE', detail: 'Backend reachable' },
   unavailable: { title: 'SYSTEM UNAVAILABLE', detail: 'Backend unreachable' },
+  incompatible: { title: 'API MISMATCH', detail: 'Restart the backend from this checkout' },
+  limited: { title: 'LIMITED', detail: 'Camera dependencies or evaluation files missing' },
 }
 
 /** Persistent system-status pill shown in the app shell on every workspace page. */

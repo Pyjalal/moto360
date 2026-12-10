@@ -82,6 +82,10 @@ Install Python 3.12 and Node.js 22.12 or newer (22, 24, or 26+). From the reposi
 - Backend: `python -m uvicorn main:app --app-dir backend --reload`
 - Frontend: `npm --prefix frontend run dev`
 
+Vite proxies `/api` and the vision WebSocket to the backend on port 8000. To use a different port, set `$env:MOTO360_DEV_BACKEND = 'http://127.0.0.1:8010'` in the frontend terminal before starting Vite. If the sidebar says **API MISMATCH**, stop the old backend in its terminal and restart it from this checkout. A successful `/health` response only confirms that a process is reachable. `/runtime` reports the API contract and the camera and evaluation prerequisites.
+
+For a one-origin Windows demo, run `.\scripts\start-demo.ps1` after installing dependencies, then open the printed URL. If port 8000 is already taken, use `.\scripts\start-demo.ps1 -Port 8010`. The script builds the frontend and starts the matching API on loopback. Stop it with Ctrl+C.
+
 Open the URL printed by Vite. Use **Sites** to save a calibrated junction and assess camera coverage. In **Live Intelligence**, enter the same camera ID and an authorised MP4 path or RTSP source. **Connectivity** links to the roadside display. Recorded warnings can be followed up in **Operator Workflow** at `/operator-workflow`.
 
 **Safety Lab** replays saved calibrated tracks or controlled examples and compares modeled interventions. Those calculations do not dispatch operational warnings. **Insights** compares the three predictors on the frozen controlled holdout and exports the underlying evidence. Select **Start judge challenge** to navigate the nine steps using the live workspace controls. The Break step uses the actual vision Stop control and roadside unavailable state.

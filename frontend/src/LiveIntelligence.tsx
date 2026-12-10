@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { PageHeader } from './PageHeader'
 import { StatePanel } from './StatePanel'
-import { API_BASE, describeError } from './api'
+import { API_BASE, apiWebSocket, describeError } from './api'
 import { PlaybackControls } from './PlaybackControls'
 import type { PlaybackCommand, PlaybackStatus } from './PlaybackControls'
 
@@ -114,7 +114,7 @@ export function LiveIntelligence() {
     let disposed = false
     let reconnectTimer: number | undefined
     let openTimer: number | undefined
-    const wsUrl = import.meta.env.DEV ? `ws://${window.location.hostname}:8000/ws` : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`
+    const wsUrl = apiWebSocket('/ws')
 
     const connect = () => {
       if (disposed) return

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { PageHeader } from './PageHeader'
 import { StatePanel } from './StatePanel'
-import { describeError } from './api'
+import { API_BASE, describeError } from './api'
 
 interface IncidentEvent {
   id: number
@@ -29,7 +29,6 @@ interface Incident {
   audit_trail: IncidentEvent[]
 }
 
-const API_BASE = import.meta.env.DEV ? `${window.location.protocol}//${window.location.hostname}:8000` : ''
 
 const CLASSIFICATIONS = [
   { value: 'actual-incident', label: 'Actual Incident' },

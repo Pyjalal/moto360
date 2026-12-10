@@ -128,7 +128,9 @@ test('system status pill fails visible as SYSTEM UNAVAILABLE when the backend is
 })
 
 test('system status pill shows ONLINE when the backend health check passes', async () => {
-  fetchMock.mockImplementationOnce(async () => ({ ok: true, json: async () => ({ status: 'ok' }) }))
+  fetchMock.mockImplementationOnce(async () => ({ ok: true, json: async () => ({
+    api_contract: 1, modules: { insights: { available: true }, camera: { available: true } },
+  }) }))
   const view = renderAt('/sites')
   const pill = screen.getByLabelText('Backend status')
   await waitFor(() => {
