@@ -30,17 +30,18 @@ const renderAt = (path: string) => {
   return render(<App />)
 }
 
-test('Insights shows unavailable until its workspace is implemented', () => {
-  renderAt('/insights')
-  expect(screen.getByRole('heading', { name: 'Insights' })).toBeTruthy()
-  expect(within(screen.getByRole('main')).getByText('SYSTEM UNAVAILABLE')).toBeTruthy()
-})
-
 test('Safety Lab fails visibly when scenario sources are unavailable', async () => {
   renderAt('/safety-lab')
   expect(screen.getByRole('heading', { name: 'Safety Lab' })).toBeTruthy()
   expect(await within(screen.getByRole('main')).findByText('SYSTEM UNAVAILABLE')).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Retry sources' })).toBeTruthy()
+})
+
+test('Insights shows unavailable when the comparison cannot load', async () => {
+  renderAt('/insights')
+  expect(screen.getByRole('heading', { name: 'Insights' })).toBeTruthy()
+  expect(await within(screen.getByRole('main')).findByText('SYSTEM UNAVAILABLE')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Retry evaluation' })).toBeTruthy()
 })
 
 test('connectivity route renders the connectivity dashboard', () => {

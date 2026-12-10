@@ -3,10 +3,10 @@ import { JunctionStudio } from './JunctionStudio'
 import { RoadsideDisplay } from './RoadsideDisplay'
 import { OperatorWorkflow } from './OperatorWorkflow'
 import { ConnectivityDashboard } from './ConnectivityDashboard'
-import { PageHeader } from './PageHeader'
 import { StatePanel } from './StatePanel'
 import { SystemStatusPill } from './SystemStatus'
 import { ScenarioLab } from './ScenarioLab'
+import { PerformanceLab } from './PerformanceLab'
 
 const workspaces = [
   { path: '/', code: 'Workspace 01 · M01 + M02', name: 'Live Intelligence', description: 'Monitor camera observations and conflict decisions.' },
@@ -80,12 +80,7 @@ export function App() {
 
       <main className="content">
         {isIncidents ? <OperatorWorkflow /> : workspace ? (
-          workspace.path === '/' ? <LiveIntelligence /> : workspace.path === '/sites' ? <JunctionStudio /> : workspace.path === '/connectivity' ? <ConnectivityDashboard /> : workspace.path === '/safety-lab' ? <ScenarioLab /> : (
-            <>
-              <PageHeader code={workspace.code} title={workspace.name} description={workspace.description} />
-              <StatePanel kind="unavailable" description="This workspace is not implemented yet. No camera monitoring or warnings are active." />
-            </>
-          )
+          workspace.path === '/' ? <LiveIntelligence /> : workspace.path === '/sites' ? <JunctionStudio /> : workspace.path === '/connectivity' ? <ConnectivityDashboard /> : workspace.path === '/safety-lab' ? <ScenarioLab /> : <PerformanceLab />
         ) : (
           <>
             <StatePanel kind="empty" title="Page not found" headingLevel={1} description={<>The page <code>{path}</code> does not exist. Choose a workspace from the navigation.</>} action={<a className="btn btn-primary" href="/">Open Live Intelligence</a>} />

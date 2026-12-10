@@ -33,6 +33,7 @@ from typing import Any
 from uuid import uuid4
 
 DB_PATH = Path(os.environ.get("MOTO360_DB", "moto360.sqlite3"))
+DEFAULT_TTL_SECONDS = 10.0
 
 
 def _connect() -> sqlite3.Connection:
@@ -64,7 +65,7 @@ def deliver_warning(
     camera_id: str,
     state: str,
     reasons: list[str],
-    ttl_seconds: float = 10.0,
+    ttl_seconds: float = DEFAULT_TTL_SECONDS,
 ) -> dict[str, Any]:
     """Store a new warning and return its envelope."""
     if state not in ("caution", "conflict"):
@@ -135,10 +136,10 @@ def list_acks(event_id: str | None = None) -> list[dict[str, Any]]:
     ]
 
 
-def is_expired(warning: dict[str, Any]) -> bool:
+def is_expired(warning: dict[str, Any], *, now: datetime | None = None) -> bool:
     """Check whether a warning has expired."""
     try:
         expires = datetime.fromisoformat(warning["expires_at"])
-        return datetime.now(UTC) > expires
+        return (now if now is not None else datetime.now(UTC)) >= expires
     except (KeyError, ValueError):
         return True

@@ -8,6 +8,7 @@ import connectivity
 import incident
 import main
 import warning
+from validation.performance import evaluate_holdout
 
 
 @pytest.fixture(autouse=True)
@@ -81,6 +82,46 @@ def test_stored_event_without_track_evidence_returns_explanation():
         response = client.post("/scenario-lab/evaluate", json={"event_id": event["event_id"]})
         assert response.status_code == 422
         assert "no replayable" in response.json()["detail"].lower()
+
+
+def test_performance_report_accounts_for_holdout_and_exports_reproducible_evidence():
+    with TestClient(main.app) as client:
+        response = client.get("/performance-lab/report?include_evidence=true")
+        assert response.status_code == 200
+        report = response.json()
+        controlled = report["controlled"]
+        assert controlled["case_counts"] == {
+            "dangerous": 10, "normal_safe": 10, "visibility_failure": 5, "connectivity_failure": 5,
+        }
+        assert len(controlled["cases"]) == len({row["case_id"] for row in controlled["cases"]}) == 30
+        assert controlled["models"]["A"]["false_warnings"] == {"count": 10, "total": 10}
+        for model in controlled["models"].values():
+            assert model["recall"]["total"] == 10
+            assert model["abstention"]["count"] > 0
+            assert model["delivery_success"]["count"] < model["delivery_success"]["total"]
+            assert model["expiry_count"] > 0
+        for case in controlled["cases"]:
+            frame = case["frames"][0]
+            assert "truth" in frame and "observations" in frame and "epoch" in frame
+            assert set(frame["predictions"]) == {"A", "B", "C"}
+        evaluate_holdout.cache_clear()
+        assert client.get("/performance-lab/report?include_evidence=true").json() == report
+        assert report["recorded_transport"]["samples"] == []
+        assert warning.current_warning() is None
+
+
+def test_performance_recorded_delivery_keeps_late_ack_out_of_success():
+    for event_id, ack in [("on-time", "2026-01-01T00:00:01+00:00"), ("late", "2026-01-01T00:00:05+00:00")]:
+        connectivity.measure_delivery(
+            event_id, "2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00.250+00:00",
+            "2026-01-01T00:00:04+00:00", ack,
+        )
+    with TestClient(main.app) as client:
+        transport = client.get("/performance-lab/report").json()["recorded_transport"]["modes"]["local"]
+    assert transport["success"] == {"count": 1, "total": 2}
+    assert transport["expiry_count"] == 1
+    assert transport["delivery_delay_ms"] == {"mean": 250, "samples": 2}
+    assert transport["trigger_to_ack_ms"] == {"mean": 1000, "samples": 1}
 
 
 def test_vision_status_when_idle():
