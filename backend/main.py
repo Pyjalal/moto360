@@ -40,6 +40,7 @@ from connectivity import (
     list_measurements,
     measure_delivery,
 )
+from demo import CAMERA_ID as DEMO_CAMERA_ID
 from demo import DemoRunner
 from incident import (
     CLASSIFICATIONS as INCIDENT_CLASSIFICATIONS,
@@ -631,6 +632,10 @@ def warning_current():
 def warning_display_state(response: Response):
     """Resolve the roadside display state without changing operational records."""
     response.headers["Cache-Control"] = "no-store"
+    if demo_runner.running:
+        # The live demo runner is the source: show its current warning, or blank.
+        warning = current_warning(DEMO_CAMERA_ID)
+        return {"state": "warning", "warning": warning} if warning is not None else {"state": "blank", "warning": None}
     status = session.status()
     if not status["running"] or not status["frame_fresh"] or status["state"] == "unavailable":
         return {"state": "unavailable", "warning": None}

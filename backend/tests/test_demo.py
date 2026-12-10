@@ -60,3 +60,18 @@ def test_render_ack_logs_a_delivery_measurement():
         client.post("/warning/ack", json={"event_id": w["event_id"], "rendered_at": w["created_at"]})
         rows = client.get("/connectivity/measurements").json()
         assert any(r["event_id"] == w["event_id"] and r["rtt_ms"] is not None for r in rows)
+
+
+def test_roadside_display_state_follows_the_running_demo():
+    with TestClient(main.app) as client:
+        client.post("/demo/stop")
+        assert client.get("/warning/display-state").json()["state"] == "unavailable"
+        client.post("/demo/start", json={"scenario_id": "V02", "moto_kmh": 110, "loop": False})
+        seen = set()
+        deadline = time.time() + 4
+        while time.time() < deadline:
+            seen.add(client.get("/warning/display-state").json()["state"])
+            time.sleep(0.1)
+        client.post("/demo/stop")
+        assert "warning" in seen
+        assert client.get("/warning/display-state").json()["state"] == "unavailable"
