@@ -177,7 +177,7 @@ export function OperatorWorkflow() {
           )}
         </section>
 
-        <section className="incident-detail" aria-label="Incident detail">
+        <section className="incident-detail" aria-label="Incident detail" id="incident-follow-up">
           {!selected ? (
             <StatePanel kind="empty" title="Select an incident to review." compact description="Choose an incident from the list to see its reasons, classification and audit trail." />
           ) : (
@@ -262,7 +262,7 @@ function IncidentDetailPanel({
           <div className="detail-section">
             <h3>Assign owner</h3>
             <div className="inline-form">
-              <input type="text" value={ownerInput} onChange={(e) => setOwnerInput(e.target.value)} placeholder="owner name" />
+              <input type="text" aria-label="Incident owner" value={ownerInput} onChange={(e) => setOwnerInput(e.target.value)} placeholder="owner name" />
               <button onClick={() => ownerInput && onAssign(incident.incident_id, ownerInput)} disabled={!ownerInput} className="btn">Assign</button>
             </div>
           </div>

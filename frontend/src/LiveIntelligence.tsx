@@ -70,6 +70,7 @@ export function LiveIntelligence() {
   const [hasStatus, setHasStatus] = useState(false)
   const [backendConnected, setBackendConnected] = useState(false)
   const [source, setSource] = useState('')
+  const [cameraId, setCameraId] = useState('CAM 01')
   const [starting, setStarting] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -134,14 +135,14 @@ export function LiveIntelligence() {
   }, [])
 
   const startVision = async () => {
-    if (!source.trim()) return
+    if (!source.trim() || !cameraId.trim()) return
     setStarting(true)
     setError(null)
     try {
       const resp = await fetch(`${API_BASE}/vision/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ source: source.trim() }),
+        body: JSON.stringify({ source: source.trim(), camera_id: cameraId.trim() }),
       })
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({}))
@@ -203,7 +204,7 @@ export function LiveIntelligence() {
     <>
       <PageHeader code="Workspace 01 · M01 + M02" title="Live Intelligence" description="Monitor camera observations and conflict decisions." />
 
-      <section className={`decision decision-${decisionTone}`} aria-label="Decision state">
+      <section className={`decision decision-${decisionTone}`} aria-label="Decision state" id="live-decision">
         <div className="decision-main">
           <p className="decision-eyebrow">Decision</p>
           <p className="decision-state" aria-live="polite">{stateLabel(decision.state)}</p>
@@ -232,7 +233,10 @@ export function LiveIntelligence() {
               <img ref={imgRef} src={streamUrl} alt="Live camera feed with detection overlays" />
             ) : feedPanel}
           </div>
-          <div className="vision-controls">
+          <div className="vision-controls" id="live-camera-controls">
+            <label htmlFor="live-camera-id">Camera ID for this source</label>
+            <input id="live-camera-id" className="input" value={status.running ? status.camera_id : cameraId}
+              disabled={status.running} onChange={(event) => setCameraId(event.target.value)} />
             <label htmlFor="source-input">Video source (MP4 path or RTSP URL)</label>
             <div className="vision-controls-row">
               <input
@@ -245,9 +249,9 @@ export function LiveIntelligence() {
                 disabled={status.running}
               />
               {status.running ? (
-                <button onClick={stopVision} disabled={stopping} className="btn btn-stop">Stop</button>
+                <button id="stop-vision" onClick={stopVision} disabled={stopping} className="btn btn-stop">Stop</button>
               ) : (
-                <button onClick={startVision} disabled={starting || !source.trim()} className="btn btn-start">
+                <button onClick={startVision} disabled={starting || !source.trim() || !cameraId.trim()} className="btn btn-start">
                   {starting ? 'Starting...' : 'Start'}
                 </button>
               )}

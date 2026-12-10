@@ -63,6 +63,12 @@ test('incidents route renders operator workflow', () => {
   view.unmount()
 })
 
+test('the operator workspace has a browser route separate from the incident API', () => {
+  renderAt('/operator-workflow')
+  expect(screen.getByRole('heading', { name: 'Operator Workflow' })).toBeTruthy()
+  expect(screen.getByRole('link', { name: /Operator Workflow/ }).getAttribute('aria-current')).toBe('page')
+})
+
 test('live intelligence route shows the vision controls and initial unavailable state', () => {
   const view = renderAt('/')
   expect(screen.getByRole('heading', { name: 'Live Intelligence' })).toBeTruthy()

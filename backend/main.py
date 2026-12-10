@@ -155,6 +155,7 @@ class VisionSession:
         self._latest_observations: list[dict[str, Any]] = []
         self._capture_epoch: float | None = None
         self._frame_size: tuple[int, int] | None = None
+        self._started_at: str | None = None
         self.source: str | None = None
         self.camera_id: str = "cam-001"
 
@@ -171,6 +172,9 @@ class VisionSession:
         with self._lock:
             self._capture_epoch = None
             self._frame_size = None
+            self._latest_jpeg = None
+            self._latest_observations = []
+            self._started_at = datetime.now(UTC).isoformat()
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
@@ -196,6 +200,7 @@ class VisionSession:
             self._latest_observations = []
             self._capture_epoch = None
             self._frame_size = None
+            self._started_at = None
 
     def _run(self) -> None:
         cap = VisionPipeline.open_source(self.source)
@@ -233,9 +238,22 @@ class VisionSession:
     def status(self) -> dict[str, Any]:
         with self._lock:
             result = dict(self._latest_status)
+            capture_epoch = self._capture_epoch
+            result["started_at"] = self._started_at
+        running = self.is_running
+        pipeline = self.pipeline
+        if not running or pipeline is None:
+            result["state"] = "unavailable"
+            result["frame_fresh"] = False
+            if result["reasons"] == ["Monitoring"]:
+                result["reasons"] = ["Vision session is not running"]
+        elif capture_epoch is None or time.time() - capture_epoch > pipeline.stale_threshold:
+            result["state"] = "unavailable"
+            result["frame_fresh"] = False
+            result["reasons"] = ["No fresh camera frame"]
         result["source"] = self.source
         result["camera_id"] = self.camera_id
-        result["running"] = self.is_running
+        result["running"] = running
         return result
 
     def tracks(self) -> list[dict[str, Any]]:
@@ -505,10 +523,13 @@ def _observations_to_snapshots(
 
 def _current_prediction() -> dict[str, Any]:
     """Compute the current prediction decision from the live session."""
+    status = session.status()
+    if status["state"] == "unavailable":
+        return {"state": "unavailable", "reasons": status["reasons"], "inputs": {}}
     junctions = list_junctions()
-    if not junctions:
-        return {"state": "unavailable", "reasons": ["No junction configured"], "inputs": {}}
-    j = junctions[0]
+    j = next((item for item in junctions if item["camera_id"] == status["camera_id"]), None)
+    if j is None:
+        return {"state": "unavailable", "reasons": ["No junction configured for the active camera"], "inputs": {}}
     junction = load_junction(j["junction_id"], j["camera_id"])
     if junction is None or junction.get("calibration") is None:
         return {"state": "unavailable", "reasons": ["Junction not calibrated"], "inputs": {}}
@@ -519,7 +540,6 @@ def _current_prediction() -> dict[str, Any]:
     )
     observations = session.latest_observations()
     tracks = _observations_to_snapshots(observations, calib)
-    status = session.status()
     decision = predictor.predict(tracks, junction, status.get("frame_fresh", False))
     result = decision.to_dict()
     # Product rule 4: immediate caution never waits for operator action.
@@ -598,6 +618,20 @@ def warning_deliver(req: WarningDeliverInput):
 def warning_current():
     """Return the latest non-expired warning, or null (blank display)."""
     return current_warning()
+
+
+@app.get("/warning/display-state")
+def warning_display_state(response: Response):
+    """Resolve the roadside display state without changing operational records."""
+    response.headers["Cache-Control"] = "no-store"
+    status = session.status()
+    if not status["running"] or not status["frame_fresh"] or status["state"] == "unavailable":
+        return {"state": "unavailable", "warning": None}
+    warning = current_warning(status["camera_id"])
+    started_at = status.get("started_at")
+    if warning is not None and (started_at is None or warning["created_at"] >= started_at):
+        return {"state": "warning", "warning": warning}
+    return {"state": "blank", "warning": None}
 
 
 @app.post("/warning/ack", status_code=201)

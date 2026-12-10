@@ -29,3 +29,7 @@ An observation contains `camera_id`, `observed_at` (UTC ISO 8601), `track_id` (i
 `POST /intervention-lab/compare` accepts one scenario ID or stored event ID, an intervention, and the driver or site assumptions. The response contains synchronized original and alternative frames, the applied action and assumptions, conflict-zone overlap episodes, warning lead to the first overlap, and turning-vehicle delay at conflict-zone entry. Missing comparable events produce unavailable metrics. Layout changes require a feasible upstream hold point. A protected phase also requires an explicitly identified signalised design.
 
 The alternative retains the original starting state and uses the observed path for modeled braking, holding and restart. This endpoint does not issue warnings or modify the source event. Exported simulations require engineer review and do not establish real-world safety.
+
+## Roadside display state (#3, #5, #6, #7, #14)
+
+`GET /warning/display-state` is read-only. It returns `{state, warning}` with `unavailable` for stopped, stale or unavailable vision, `warning` for an active warning issued for the current camera during its current capture session, or `blank` when no such warning exists. The original `/warning/current` envelope remains available to existing API consumers. The browser display acknowledges a warning after it renders and records its own render timestamp. The tour reads the display state and matching acknowledgement records without issuing a warning.

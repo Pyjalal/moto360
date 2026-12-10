@@ -99,13 +99,14 @@ def _serialize_warning(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def current_warning() -> dict[str, Any] | None:
+def current_warning(camera_id: str | None = None) -> dict[str, Any] | None:
     """Return the latest non-expired warning, or None."""
     now = datetime.now(UTC).isoformat()
     with closing(_connect()) as db:
         row = db.execute(
-            "SELECT * FROM warnings WHERE expires_at > ? ORDER BY sequence DESC LIMIT 1",
-            (now,),
+            "SELECT * FROM warnings WHERE expires_at > ? AND (? IS NULL OR camera_id = ?) "
+            "ORDER BY sequence DESC LIMIT 1",
+            (now, camera_id, camera_id),
         ).fetchone()
     if row is None:
         return None

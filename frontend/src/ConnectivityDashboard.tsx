@@ -85,6 +85,7 @@ export function ConnectivityDashboard() {
   return (
     <>
       <PageHeader code="Workspace 05 · M07 + M08" title="Connectivity" description="Inspect warning delivery, latency and roadside display connectivity." />
+      <a id="open-roadside-display" className="btn roadside-open" href="/roadside-display" target="_blank" rel="noreferrer">Open roadside display</a>
 
       {!loaded && loading ? (
         <StatePanel kind="loading" title="Loading connectivity measurements…" />

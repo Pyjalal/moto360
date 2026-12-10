@@ -1,19 +1,10 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
-
-interface WarningEvent {
-  event_id: string
-  sequence: number
-  created_at: string
-  expires_at: string
-  junction_id: string
-  camera_id: string
-  state: 'caution' | 'conflict'
-  reasons: string[]
-}
+import { API_BASE } from './api'
+import { fetchRoadsideSignal } from './roadside'
+import type { WarningEvent } from './roadside'
 
 type DisplayState = 'blank' | 'warning' | 'unavailable'
 
-const API_BASE = import.meta.env.DEV ? 'http://localhost:8000' : ''
 const POLL_INTERVAL_MS = 500
 const HEARTBEAT_TIMEOUT_MS = 3000
 
@@ -25,17 +16,18 @@ export function RoadsideDisplay() {
   const lastHeartbeatRef = useRef<number>(Date.now())
 
   const sendAck = useCallback(async (w: WarningEvent) => {
-    if (ackedRef.current.has(w.event_id)) return
+    if (ackedRef.current.has(w.event_id) || !(Date.parse(w.expires_at) > Date.now())) return
     ackedRef.current.add(w.event_id)
     try {
-      await fetch(`${API_BASE}/warning/ack`, {
+      const response = await fetch(`${API_BASE}/warning/ack`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           event_id: w.event_id,
-          rendered_at: w.created_at,
+          rendered_at: new Date().toISOString(),
         }),
       })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
     } catch {
       // If ACK fails, remove from acked so we retry next poll.
       ackedRef.current.delete(w.event_id)
@@ -44,30 +36,33 @@ export function RoadsideDisplay() {
 
   useEffect(() => {
     let mounted = true
+    let requesting = false
+    const controller = new AbortController()
 
     const poll = async () => {
+      if (requesting) return
+      requesting = true
       try {
-        const resp = await fetch(`${API_BASE}/warning/current`)
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-        const data: WarningEvent | null = await resp.json()
+        const data = await fetchRoadsideSignal(controller.signal)
         if (!mounted) return
 
         lastHeartbeatRef.current = Date.now()
         setConnected(true)
 
-        if (data) {
-          setWarning(data)
+        if (data.state === 'warning' && Date.parse(data.warning.expires_at) > Date.now()) {
+          setWarning(data.warning)
           setDisplayState('warning')
-          sendAck(data)
         } else {
           setWarning(null)
-          setDisplayState('blank')
+          setDisplayState(data.state === 'unavailable' ? 'unavailable' : 'blank')
         }
       } catch {
         if (!mounted) return
         setConnected(false)
         setDisplayState('unavailable')
         setWarning(null)
+      } finally {
+        requesting = false
       }
     }
 
@@ -86,10 +81,28 @@ export function RoadsideDisplay() {
 
     return () => {
       mounted = false
+      controller.abort()
       clearInterval(interval)
       clearInterval(watchdog)
     }
-  }, [sendAck])
+  }, [])
+
+  useEffect(() => {
+    if (!warning || displayState !== 'warning') return
+    let painted = 0
+    const scheduled = requestAnimationFrame(() => {
+      painted = requestAnimationFrame(() => { void sendAck(warning) })
+    })
+    const expiryTimer = window.setTimeout(() => {
+      setDisplayState('blank')
+      setWarning(null)
+    }, Math.max(0, Date.parse(warning.expires_at) - Date.now()))
+    return () => {
+      cancelAnimationFrame(scheduled)
+      cancelAnimationFrame(painted)
+      window.clearTimeout(expiryTimer)
+    }
+  }, [warning, displayState, sendAck])
 
   // Full-screen wake lock: request screen wake lock to keep display on.
   useEffect(() => {
