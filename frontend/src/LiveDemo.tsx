@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { API_BASE, describeError } from './api'
+import { API_BASE, apiError, describeError } from './api'
 import { DisplayLauncher } from './DisplayLauncher'
 import { PageHeader } from './PageHeader'
 import { StatePanel } from './StatePanel'
@@ -40,6 +40,14 @@ interface DemoState {
 
 interface Warning { event_id: string; state: string; expires_at: string }
 interface Link { recent_count: number; last_rtt_ms: number | null }
+interface DemoStartRequest {
+  scenario_id: string
+  moto_kmh: number | null
+  gap_s: number
+  loop: boolean
+  stop_camera_session_id?: string
+}
+interface DemoError { message: string; cameraConflict?: boolean; retry?: DemoStartRequest }
 
 const LABEL: Record<DecisionState, string> = {
   monitor: 'MONITORING',
@@ -133,7 +141,8 @@ export function LiveDemo() {
   const [warning, setWarning] = useState<Warning | null>(null)
   const [link, setLink] = useState<Link | null>(null)
   const [backendDown, setBackendDown] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<DemoError | null>(null)
+  const [starting, setStarting] = useState(false)
   const [speed, setSpeed] = useState<number | null>(null)
   const [gap, setGap] = useState(0)
   const [trails, setTrails] = useState<Record<number, [number, number][]>>({})
@@ -180,26 +189,45 @@ export function LiveDemo() {
     return () => { cancelled = true; clearInterval(timer) }
   }, [])
 
-  const start = async (scenarioId: string, kmh: number | null = speed, gapS: number = gap) => {
+  const submitStart = async (request: DemoStartRequest) => {
     setError(null)
+    setStarting(true)
     try {
       const resp = await fetch(`${API_BASE}/demo/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scenario_id: scenarioId, moto_kmh: kmh, gap_s: gapS, loop: true }),
+        body: JSON.stringify(request),
       })
-      if (!resp.ok) throw new Error(`Start failed (${resp.status})`)
+      if (resp.status === 409) {
+        const detail: unknown = (await resp.json().catch(() => null))?.detail
+        if (detail && typeof detail === 'object' && 'message' in detail && typeof detail.message === 'string'
+          && 'camera_session_id' in detail && typeof detail.camera_session_id === 'string') {
+          setError({ message: detail.message, retry: { ...request, stop_camera_session_id: detail.camera_session_id } })
+        } else {
+          setError({
+            message: typeof detail === 'string' ? detail : 'Stop the camera in Live Intelligence before starting the demo.',
+            cameraConflict: true,
+          })
+        }
+      } else if (!resp.ok) {
+        throw await apiError(resp, 'Live Demo')
+      }
     } catch (e) {
-      setError(describeError(e, 'Could not start the scenario'))
+      setError({ message: describeError(e, 'Could not start the scenario') })
+    } finally {
+      setStarting(false)
     }
   }
+
+  const start = (scenarioId: string, kmh: number | null = speed, gapS: number = gap) =>
+    submitStart({ scenario_id: scenarioId, moto_kmh: kmh, gap_s: gapS, loop: true })
 
   const stop = async () => {
     setError(null)
     try {
       await fetch(`${API_BASE}/demo/stop`, { method: 'POST' })
     } catch (e) {
-      setError(describeError(e, 'Could not stop the scenario'))
+      setError({ message: describeError(e, 'Could not stop the scenario') })
     }
   }
 
@@ -213,6 +241,7 @@ export function LiveDemo() {
   const decision = state.decision.state
   const amber = warning !== null
   const active = state.scenario?.id ?? null
+  const retry = error?.retry
   const value = (v: number | null | undefined, digits: number) => (v === null || v === undefined ? '—' : v.toFixed(digits))
   // Changing a control while a scenario runs restarts it with the new values.
   const pickSpeed = (kmh: number | null) => { setSpeed(kmh); if (active) void start(active, kmh, gap) }
@@ -252,7 +281,7 @@ export function LiveDemo() {
           <div className="panel-header"><h2>Scenario</h2>{state.running && <span className="state-chip tone-monitor">Run {state.run}</span>}</div>
           <div className="scenario-buttons">
             {state.scenarios.map((s) => (
-              <button key={s.id} className={`btn scenario-btn${active === s.id ? ' is-active' : ''}`} onClick={() => void start(s.id)} title={s.description}>
+              <button key={s.id} className={`btn scenario-btn${active === s.id ? ' is-active' : ''}`} disabled={starting} onClick={() => void start(s.id)} title={s.description}>
                 <span className="scenario-id">{s.id}</span>
                 <span className="scenario-title">{s.title}</span>
               </button>
@@ -262,7 +291,7 @@ export function LiveDemo() {
           <p className="control-label">Rider speed</p>
           <div className="chip-row" role="group" aria-label="Rider speed">
             {SPEEDS.map((kmh) => (
-              <button key={String(kmh)} className={`btn btn-small chip${speed === kmh ? ' is-active' : ''}`} aria-pressed={speed === kmh} onClick={() => pickSpeed(kmh)}>
+              <button key={String(kmh)} className={`btn btn-small chip${speed === kmh ? ' is-active' : ''}`} disabled={starting} aria-pressed={speed === kmh} onClick={() => pickSpeed(kmh)}>
                 {kmh === null ? 'Varies' : `${kmh} km/h`}
               </button>
             ))}
@@ -270,11 +299,15 @@ export function LiveDemo() {
           {active === 'V02' && (
             <>
               <p className="control-label">Car crosses <output>{gap === 0 ? 'at the same moment' : `${Math.abs(gap).toFixed(1)} s ${gap < 0 ? 'before' : 'after'} the rider`}</output></p>
-              <input className="gap-slider" type="range" min={-1.5} max={1.5} step={0.5} value={gap} onChange={(e) => pickGap(Number(e.target.value))} aria-label="Car crossing time relative to the rider, in seconds" />
+              <input className="gap-slider" type="range" min={-1.5} max={1.5} step={0.5} value={gap} disabled={starting} onChange={(e) => pickGap(Number(e.target.value))} aria-label="Car crossing time relative to the rider, in seconds" />
             </>
           )}
-          <button className="btn btn-stop demo-stop" onClick={() => void stop()} disabled={!state.running}>Stop</button>
-          {error && <p className="vision-error" role="alert">{error}</p>}
+          <button className="btn btn-stop demo-stop" onClick={() => void stop()} disabled={starting || !state.running}>Stop</button>
+          {error && <p className="vision-error" role="alert">{error.message}</p>}
+          {retry && <button className="btn btn-small" onClick={() => void submitStart(retry)}>
+            Stop camera and start scenario
+          </button>}
+          {error?.cameraConflict && <a href="/">Open Live Intelligence</a>}
         </section>
 
         <section className="panel" aria-label="Decision detail">

@@ -160,6 +160,10 @@ class DemoRunner:
     def running(self) -> bool:
         return bool(self.state()["running"])
 
+    @property
+    def active(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
     def decision(self) -> dict[str, Any]:
         return self.state()["decision"]
 

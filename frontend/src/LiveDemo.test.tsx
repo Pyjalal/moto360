@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { LiveDemo } from './LiveDemo'
 
 const base = {
@@ -41,4 +41,29 @@ test('an unreachable backend fails visible', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('network') }))
   render(<LiveDemo />)
   await waitFor(() => expect(screen.getByText(/backend is unreachable/i)).toBeTruthy(), { timeout: 3000 })
+})
+
+test('offers explicit recovery and retries the selected scenario for the blocked camera session', async () => {
+  const requests: unknown[] = []
+  const idle = { ...base, running: false, scenario: null, tracks: [], decision: { state: 'unavailable', reasons: [] } }
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    if (!url.endsWith('/demo/start')) {
+      return { ok: true, json: async () => url.endsWith('/demo/warning') ? null : idle }
+    }
+    requests.push(JSON.parse(String(options?.body)))
+    return requests.length === 1
+      ? { ok: false, status: 409, json: async () => ({
+        detail: { message: 'MP4 playback is paused.', camera_session_id: 'clip-1' },
+      }) }
+      : { ok: true }
+  }))
+  render(<LiveDemo />)
+  fireEvent.click(await screen.findByRole('button', { name: '60 km/h' }))
+  fireEvent.click(screen.getByRole('button', { name: /dangerous turn/i }))
+  expect((await screen.findByRole('alert')).textContent).toBe('MP4 playback is paused.')
+  expect(requests).toEqual([{ scenario_id: 'V02', moto_kmh: 60, gap_s: 0, loop: true }])
+  fireEvent.click(screen.getByRole('button', { name: 'Stop camera and start scenario' }))
+  await waitFor(() => expect(requests).toHaveLength(2))
+  expect(requests[1]).toEqual({ ...(requests[0] as object), stop_camera_session_id: 'clip-1' })
+  expect(screen.queryByRole('alert')).toBeNull()
 })
