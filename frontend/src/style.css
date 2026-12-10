@@ -1710,3 +1710,24 @@ label {
 .lab-links { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
 @media (max-width: 1100px) { .demo-grid, .pipeline { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .stage, .pipeline-step, .mirror, .jv-zone-conflict { transition: none; } }
+.playback-controls {
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.playback-timeline, .playback-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.875rem;
+}
+
+.playback-actions {
+  flex-wrap: wrap;
+  margin-top: 0.5rem;
+}
+
+.playback-timeline input { flex: 1; min-width: 0; }
+.playback-actions select, .playback-actions input { max-width: 100%; }
+.playback-actions label { max-width: 100%; min-width: 0; }
+.vision-feed:fullscreen img { height: 100%; width: 100%; object-fit: contain; }
