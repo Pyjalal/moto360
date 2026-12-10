@@ -1694,3 +1694,31 @@ label {
 .playback-actions select, .playback-actions input { max-width: 100%; }
 .playback-actions label { max-width: 100%; min-width: 0; }
 .vision-feed:fullscreen img { height: 100%; width: 100%; object-fit: contain; }
+
+.camera-split {
+  display: grid;
+  grid-template-columns: minmax(0, 2.15fr) minmax(17rem, 1fr);
+  align-items: start;
+  gap: 1rem;
+}
+
+.camera-split .live-grid { grid-template-columns: minmax(0, 1fr); }
+.camera-primary { min-width: 0; }
+.live-display-bar { margin-block: 0.5rem 1rem; }
+.camera-primary .decision { margin-bottom: 1rem; }
+.camera-primary .decision-state { font-size: clamp(1.1rem, 2vw, 1.6rem); }
+.camera-side-display { position: sticky; top: 0.5rem; min-width: 0; }
+.feed-overlay-label { display: flex; gap: 0.75rem; flex-wrap: wrap; padding: 0.75rem; font-size: 0.8rem; }
+.display-launcher { display: grid; gap: 0.5rem; font-size: 0.875rem; }
+.display-launcher input { width: 100%; min-width: 0; }
+.display-launcher :is(label, input) { max-width: 100%; }
+.roadside-display.roadside-embedded { min-height: 18rem; height: auto; position: relative; margin-block: 0.75rem; }
+.roadside-embedded .roadside-warning-message,
+.roadside-embedded .roadside-unavailable-message { font-size: clamp(1.15rem, 3vw, 2rem); }
+.roadside-embedded .roadside-status-indicator { display: none; }
+.roadside-evidence { font: 0.875rem system-ui; width: 100%; padding: 1rem; text-align: center; }
+.display-fullscreen { position: absolute; z-index: 2; top: 0.5rem; right: 0.5rem; }
+@media (max-width: 900px) {
+  .camera-split { grid-template-columns: minmax(0, 1fr); }
+  .camera-side-display { position: static; }
+}

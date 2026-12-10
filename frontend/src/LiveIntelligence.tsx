@@ -4,6 +4,8 @@ import { StatePanel } from './StatePanel'
 import { API_BASE, apiWebSocket, describeError } from './api'
 import { PlaybackControls } from './PlaybackControls'
 import type { PlaybackCommand, PlaybackStatus } from './PlaybackControls'
+import { DisplayLauncher, pairedDisplayToken } from './DisplayLauncher'
+import { RoadsideDisplay } from './RoadsideDisplay'
 
 interface VisionStatus extends PlaybackStatus {
   state: string
@@ -79,6 +81,9 @@ export function LiveIntelligence() {
   const [sources, setSources] = useState<{ name: string; source: string }[]>([])
   const [demonstration, setDemonstration] = useState(false)
   const [overlay, setOverlay] = useState(true)
+  const [trajectory, setTrajectory] = useState(true)
+  const [showDisplay, setShowDisplay] = useState(false)
+  const [displayToken, setDisplayToken] = useState(() => pairedDisplayToken('recorded'))
   const [controlBusy, setControlBusy] = useState(false)
   const [streamAttempt, setStreamAttempt] = useState(0)
   const [streamFailed, setStreamFailed] = useState(false)
@@ -175,7 +180,8 @@ export function LiveIntelligence() {
       const resp = await fetch(`${API_BASE}/vision/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ source: source.trim(), camera_id: cameraId.trim(), demonstration }),
+        body: JSON.stringify({ source: source.trim(), camera_id: cameraId.trim(),
+          demonstration: demonstration && !/^rtsps?:/i.test(source) }),
       })
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({}))
@@ -243,7 +249,7 @@ export function LiveIntelligence() {
   const decisionTone = toneOf(decision.state)
   const pipelineTone = unavailable ? 'unavailable' : toneOf(status.state)
   const pipelineReasons = fresh && status.reasons.length > 0 ? status.reasons : [NO_PIPELINE_REASON]
-  const streamUrl = `${API_BASE}/vision/stream?overlay=${overlay}&session=${status.session_id ?? ''}&segment=${status.segment_id ?? ''}&attempt=${streamAttempt}`
+  const streamUrl = `${API_BASE}/vision/stream?overlay=${overlay}&trajectory=${trajectory}&session=${status.session_id ?? ''}&segment=${status.segment_id ?? ''}&attempt=${streamAttempt}`
 
   // Explicit feed state: live, or one of loading / empty / unavailable.
   const feedLive = fresh && (status.has_frame ?? (status.running && status.frame_fresh))
@@ -274,10 +280,24 @@ export function LiveIntelligence() {
 
   const measured = fresh && (status.frame_fresh || status.playback === 'playing')
   const value = (v: number | null | undefined, digits: number) => (measured && v != null ? v.toFixed(digits) : NO_VALUE)
+  const displaySource = status.demonstration ? 'recorded' : undefined
+  const participants = ['motorcycle', 'vehicle'].flatMap((kind) => {
+    const item = decision.inputs[kind] as { track_id?: number; speed?: number } | undefined
+    return item?.track_id != null ? [{ kind, id: item.track_id, speed: item.speed }] : []
+  })
+  const seconds = (input: unknown) => typeof input === 'number' ? `${input.toFixed(2)} s` : NO_VALUE
 
   return (
     <>
       <PageHeader code="Workspace 01 · M01 + M02" title="Live Intelligence" description="Monitor camera observations and conflict decisions." />
+      <div className="playback-actions live-display-bar">
+        <button className="btn btn-small" id="show-roadside" aria-expanded={showDisplay}
+          onClick={() => setShowDisplay((open) => !open)}>{showDisplay ? 'Hide Roadside Display' : 'Show Roadside Display'}</button>
+        <span className="calib-hint">Detect → Map → Measure → Predict → Human response</span>
+        {status.demonstration && <strong className="calib-hint">Demonstration playback · paired displays only</strong>}
+      </div>
+      <div className={showDisplay ? 'camera-split' : undefined}>
+      <div className="camera-primary">
 
       {typeof prediction.inputs.source === 'string' && prediction.inputs.source.startsWith('synthetic') && (
         <p className="notice notice-caution" role="note">
@@ -298,6 +318,14 @@ export function LiveIntelligence() {
             )) : <li>No reasons reported.</li>}
           </ul>
         </div>
+        <dl className="scene-metrics">
+          {participants.map((item) => <div key={item.id}><dt>{item.kind} #{item.id}</dt>
+            <dd>{item.speed == null ? NO_VALUE : `${(item.speed * 3.6).toFixed(1)} km/h`}</dd></div>)}
+          <div><dt>Time to conflict</dt><dd>{decision.state === 'conflict' ? seconds(decision.inputs.time_to_conflict_s) : NO_VALUE}</dd></div>
+          <div><dt>Estimated lead to conflict zone</dt><dd>{seconds(decision.inputs.motorcycle_arrival_conflict_s)}</dd></div>
+          {Array.isArray(decision.inputs.conflict_location_m) && <div><dt>Conflict location</dt><dd>{decision.inputs.conflict_location_m.join(', ')} m</dd></div>}
+          <div><dt>Warning</dt><dd>{decision.inputs.warning_event_id ? 'Issued' : 'No current delivery evidence'}</dd></div>
+        </dl>
         <p className="decision-footnote">
           Dashboard view only. Caution and conflict both show the same amber AWAS MOTOSIKAL on the roadside display. Neither is permission to turn.
         </p>
@@ -322,6 +350,10 @@ export function LiveIntelligence() {
               stop={() => void stopVision()} busy={controlBusy || stopping} overlay={overlay} setOverlay={setOverlay}
               fullscreen={() => { void screenRef.current?.requestFullscreen().catch(() => setError('Fullscreen is unavailable in this browser.')) }} />
           )}
+          {(status.running || status.playback === 'ended') && <p className="feed-overlay-label">
+            <label><input type="checkbox" checked={trajectory} onChange={(event) => setTrajectory(event.target.checked)} /> Predicted paths</label>
+            <span>Solid trails: observed · dashed lines: forecast · amber: conflict zone</span>
+          </p>}
           <div className="vision-controls" id="live-camera-controls">
             <label htmlFor="live-camera-id">Camera ID for this source</label>
             <input id="live-camera-id" className="input" value={status.running ? status.camera_id : cameraId}
@@ -352,7 +384,7 @@ export function LiveIntelligence() {
                 </select></label>}
                 <label>Browse MP4 <input type="file" accept=".mp4,video/mp4" disabled={controlBusy}
                   onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file) }} /></label>
-                <label><input type="checkbox" checked={demonstration} disabled={/^rtsps?:/i.test(source)}
+                <label><input type="checkbox" checked={demonstration && !/^rtsps?:/i.test(source)} disabled={/^rtsps?:/i.test(source)}
                   onChange={(event) => setDemonstration(event.target.checked)} /> Demonstration MP4 (loops by default)</label>
               </div>
             )}
@@ -373,6 +405,7 @@ export function LiveIntelligence() {
             <div className="metric-tile"><dt>Active tracks</dt><dd>{value(status.active_tracks, 0)}</dd></div>
             <div className="metric-tile"><dt>Lost tracks</dt><dd>{value(status.lost_tracks, 0)}</dd></div>
             <div className="metric-tile"><dt>Frame fresh</dt><dd>{fresh ? (status.frame_fresh ? 'Yes' : 'No') : NO_VALUE}</dd></div>
+            <div className="metric-tile"><dt>Calibration</dt><dd>{decision.inputs.calibrated === true ? 'Configured' : decision.inputs.calibrated === false ? 'Missing' : NO_VALUE}</dd></div>
           </dl>
           <div className="reasons-block">
             <p className="reasons-title">Pipeline reasons</p>
@@ -384,6 +417,13 @@ export function LiveIntelligence() {
           </div>
           <p className="panel-footnote">Camera {status.camera_id} · Source: {fresh && status.source ? status.source : 'unknown'}</p>
         </section>
+      </div>
+      </div>
+      {showDisplay && <section className="panel camera-side-display" aria-label="Roadside Display preview">
+        <h2>Roadside Display</h2>
+        <RoadsideDisplay key={displaySource ? displayToken ?? 'unpaired' : 'operational'} embedded token={displaySource ? displayToken : undefined} />
+        <DisplayLauncher key={displaySource ?? 'operational'} source={displaySource} onPaired={setDisplayToken} />
+      </section>}
       </div>
     </>
   )

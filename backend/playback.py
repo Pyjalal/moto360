@@ -5,6 +5,7 @@ import threading
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -48,6 +49,9 @@ class VisionSession:
         self.loop = False
         self.demonstration = False
         self.effective_speed = None
+        self.prediction = None
+        self.analyze = None
+        self.publish = None
 
     @property
     def is_running(self):
@@ -57,6 +61,7 @@ class VisionSession:
         self._generation += 1
         self._capture_epoch = None
         self._observations = []
+        self.prediction = None
         self._started_at = datetime.now(UTC).isoformat()
         if clear:
             self._frame = None
@@ -212,22 +217,43 @@ class VisionSession:
                 continue
             media_s = index / fps if index is not None else None
             observations, status = pipeline.process_frame(image, captured_at, media_s=media_s)
+            histories = pipeline.get_tracks()
+            decision = self.analyze(self.camera_id, status.to_dict(), histories) if self.analyze else None
             raw_ok, raw = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 75])
-            marked = draw_tracks(image, observations)
+            marked = draw_tracks(image.copy(), observations)
+            trails = [track["observations"][-25:] for track in histories if track["status"] == "active"]
+            for trail in trails:
+                points = [((a + c) // 2, (b + d) // 2) for a, b, c, d in (obs["bbox_px"] for obs in trail)]
+                for a, b in pairwise(points):
+                    cv2.line(marked, a, b, (210, 210, 210), 2, cv2.LINE_AA)
             marked_ok, encoded = cv2.imencode(".jpg", marked, [cv2.IMWRITE_JPEG_QUALITY, 75])
             if not raw_ok or not marked_ok:
                 continue
-            histories = pipeline.get_tracks()
+            prediction_overlay = (decision or {}).get("overlay", {})
+            has_paths = bool(prediction_overlay)
+            if has_paths:
+                _draw_forecast(image, prediction_overlay)
+                _draw_forecast(marked, prediction_overlay)
+                path_ok, path_image = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 75])
+                combined_ok, combined = cv2.imencode(".jpg", marked, [cv2.IMWRITE_JPEG_QUALITY, 75])
+            else:
+                path_ok, path_image = True, raw
+                combined_ok, combined = True, encoded
+            if not path_ok or not combined_ok:
+                continue
             with self._condition:
                 if generation != self._generation or segment != self.segment_id:
                     continue
                 self._sequence += 1
-                self._frame = (self._sequence, encoded.tobytes(), raw.tobytes())
+                self._frame = (
+                    self._sequence, encoded.tobytes(), raw.tobytes(), combined.tobytes(), path_image.tobytes(),
+                )
                 self._frame_size = (image.shape[1], image.shape[0])
                 self._capture_epoch = captured_at
                 self._status = status.to_dict()
                 self._observations = [obs.to_dict() for obs in observations]
                 self._history = histories
+                self.prediction = decision
                 self.position_s = media_s
                 now = time.monotonic()
                 if previous is not None and media_s is not None:
@@ -235,6 +261,8 @@ class VisionSession:
                 previous = (media_s, now) if media_s is not None else None
                 if self.playback == "seeking":
                     self.playback = "paused" if self._return_to_pause else "playing"
+                if self.publish and decision:
+                    self.publish(self.status(), decision)
                 if file_source:
                     deadline = max(deadline + 1 / (fps * self.speed), now)
 
@@ -296,7 +324,7 @@ class VisionSession:
                 "frame_size": self._frame_size,
             }
 
-    async def mjpeg(self, overlay=True) -> AsyncIterator[bytes]:
+    async def mjpeg(self, overlay=True, trajectory=False) -> AsyncIterator[bytes]:
         identity = self.session_id
         last = None
         while True:
@@ -306,10 +334,23 @@ class VisionSession:
                     return
             if frame is not None and frame[0] != last:
                 last, *images = frame
-                jpeg = images[0 if overlay else 1]
+                jpeg = images[(0 if overlay else 1) + (2 if trajectory else 0)]
                 yield (
                     b"--frame\r\nContent-Type: image/jpeg\r\n"
                     + f"Content-Length: {len(jpeg)}\r\nX-Frame-Sequence: {last}\r\n\r\n".encode()
                     + jpeg + b"\r\n"
                 )
             await asyncio.sleep(0.015)
+
+
+def _draw_forecast(image, geometry):
+    zone = geometry.get("zone", [])
+    if len(zone) > 2:
+        for a, b in zip(zone, zone[1:] + zone[:1]):
+            cv2.line(image, a, b, (0, 160, 255), 2, cv2.LINE_AA)
+    for points in geometry.get("paths", []):
+        for i in range(0, len(points) - 1, 2):
+            cv2.line(image, points[i], points[i + 1], (255, 180, 70), 2, cv2.LINE_AA)
+    location = geometry.get("conflict")
+    if location:
+        cv2.drawMarker(image, location, (0, 160, 255), cv2.MARKER_CROSS, 22, 2, cv2.LINE_AA)

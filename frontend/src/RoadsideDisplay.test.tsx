@@ -70,6 +70,14 @@ test('shows AWAS MOTOSIKAL when warning is active', async () => {
   expect(Date.parse(JSON.parse(String(ack?.[1]?.body)).rendered_at)).toBeGreaterThan(Date.parse(SAMPLE_WARNING.created_at))
 })
 
+test('the embedded warning preview never submits an acknowledgement', async () => {
+  const fetchMock = mockFetch({ ok: true, json: async () => SAMPLE_WARNING })
+  render(<RoadsideDisplay embedded />)
+  await waitFor(() => expect(screen.getByText('AWAS MOTOSIKAL')).toBeTruthy())
+  expect(screen.getByText('Awaiting standalone display ACK')).toBeTruthy()
+  expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/warning/ack'))).toBe(false)
+})
+
 test('same amber for conflict state', async () => {
   mockFetch({
     ok: true,

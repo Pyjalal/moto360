@@ -10,7 +10,7 @@ const base = {
 
 function mockBackend(state: object, warning: object | null) {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    const body = String(url).includes('/warning/current') ? warning : state
+    const body = String(url).includes('/demo/warning') ? warning : state
     return { ok: true, status: 200, json: async () => body } as Response
   }))
 }

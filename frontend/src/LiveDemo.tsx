@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { API_BASE, describeError } from './api'
+import { DisplayLauncher } from './DisplayLauncher'
 import { PageHeader } from './PageHeader'
 import { StatePanel } from './StatePanel'
 
@@ -101,7 +102,7 @@ export function LiveDemo() {
       try {
         const [s, w] = await Promise.all([
           fetch(`${API_BASE}/demo/state`, { cache: 'no-store' }),
-          fetch(`${API_BASE}/warning/current`, { cache: 'no-store' }),
+          fetch(`${API_BASE}/demo/warning`, { cache: 'no-store' }),
         ])
         if (!s.ok || !w.ok) throw new Error('bad status')
         const next = (await s.json()) as DemoState
@@ -237,8 +238,8 @@ export function LiveDemo() {
             </div>
             <p className="panel-footnote">Both mirror the live warning store. Blank means no current warning; it never means it is clear to go.</p>
             <div className="lab-links">
-              <a className="btn btn-small" href="/roadside-display" target="_blank" rel="noreferrer">Open roadside display</a>
-              <a className="btn btn-small" href={`${API_BASE}/companion/`} target="_blank" rel="noreferrer">Open helmet companion</a>
+              <DisplayLauncher source="synthetic" />
+              <a className="btn btn-small" href={`${API_BASE}/companion/`} target="_blank" rel="noreferrer">Open operational helmet companion</a>
               <a className="btn btn-small" href="/connectivity">Delivery log</a>
               <a className="btn btn-small" href="/operator-workflow">Incidents</a>
             </div>

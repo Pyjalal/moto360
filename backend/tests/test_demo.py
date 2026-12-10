@@ -17,7 +17,7 @@ def _run(client, scenario_id, seconds=4.5):
         if state["running"]:
             assert state["synthetic"] is True
             states.add(state["decision"]["state"])
-        if client.get("/warning/current").json() is not None:
+        if client.get("/demo/warning").json() is not None:
             warned = True
         time.sleep(0.1)
     client.post("/demo/stop")
@@ -63,15 +63,17 @@ def test_render_ack_logs_a_delivery_measurement():
 
 
 def test_roadside_display_state_follows_the_running_demo():
-    with TestClient(main.app) as client:
+    with TestClient(main.app, client=("127.0.0.1", 50000)) as client:
         client.post("/demo/stop")
         assert client.get("/warning/display-state").json()["state"] == "unavailable"
+        pair = client.post("/warning/demo/pair", json={"source": "synthetic", "label": "Synthetic fixture"}).json()
+        headers = {"Authorization": f'Bearer {pair["token"]}'}
         client.post("/demo/start", json={"scenario_id": "V02", "moto_kmh": 110, "loop": False})
         seen = set()
         deadline = time.time() + 4
         while time.time() < deadline:
-            seen.add(client.get("/warning/display-state").json()["state"])
+            seen.add(client.get("/warning/demo/state", headers=headers).json()["state"])
             time.sleep(0.1)
         client.post("/demo/stop")
         assert "warning" in seen
-        assert client.get("/warning/display-state").json()["state"] == "unavailable"
+        assert client.get("/warning/demo/state", headers=headers).json()["state"] == "unavailable"
