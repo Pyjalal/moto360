@@ -5,7 +5,8 @@ import type { WarningEvent } from './roadside'
 
 type DisplayState = 'blank' | 'warning' | 'unavailable'
 
-const POLL_INTERVAL_MS = 500
+// 100 ms: polling was the largest single delay in the warning path (measured 348 ms median at 500 ms).
+const POLL_INTERVAL_MS = 100
 const HEARTBEAT_TIMEOUT_MS = 3000
 
 export function RoadsideDisplay() {

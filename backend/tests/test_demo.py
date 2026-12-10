@@ -1,0 +1,77 @@
+"""The live scenario runner drives the real predictor and warning store."""
+
+import time
+
+from fastapi.testclient import TestClient
+
+import main
+
+
+def _run(client, scenario_id, seconds=4.5):
+    resp = client.post("/demo/start", json={"scenario_id": scenario_id, "moto_kmh": 110, "loop": False})
+    assert resp.status_code == 200
+    states, warned = set(), False
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        state = client.get("/demo/state").json()
+        if state["running"]:
+            assert state["synthetic"] is True
+            states.add(state["decision"]["state"])
+        if client.get("/warning/current").json() is not None:
+            warned = True
+        time.sleep(0.1)
+    client.post("/demo/stop")
+    return states, warned
+
+
+def test_dangerous_turn_reaches_conflict_and_delivers_a_warning(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "t.sqlite3", raising=False)
+    with TestClient(main.app) as client:
+        states, warned = _run(client, "V02")
+        assert "conflict" in states
+        assert warned
+        incidents = client.get("/incidents").json()
+        assert any(i["junction_id"] == "SIM-T1" for i in incidents)
+
+
+def test_normal_traffic_never_shows_amber():
+    with TestClient(main.app) as client:
+        states, _ = _run(client, "V01", seconds=3.5)
+        assert states <= {"monitor"}
+
+
+def test_unknown_scenario_and_out_of_range_speed_are_rejected():
+    with TestClient(main.app) as client:
+        assert client.post("/demo/start", json={"scenario_id": "V99"}).status_code == 422
+        assert client.post("/demo/start", json={"scenario_id": "V02", "moto_kmh": 500}).status_code == 422
+
+
+def test_idle_state_is_unavailable_not_safe():
+    with TestClient(main.app) as client:
+        client.post("/demo/stop")
+        state = client.get("/demo/state").json()
+        assert state["running"] is False
+        assert state["decision"]["state"] == "unavailable"
+
+
+def test_render_ack_logs_a_delivery_measurement():
+    with TestClient(main.app) as client:
+        w = client.post("/warning/deliver", json={"junction_id": "J", "camera_id": "C", "state": "caution", "reasons": ["r"]}).json()
+        client.post("/warning/ack", json={"event_id": w["event_id"], "rendered_at": w["created_at"]})
+        rows = client.get("/connectivity/measurements").json()
+        assert any(r["event_id"] == w["event_id"] and r["rtt_ms"] is not None for r in rows)
+
+
+def test_roadside_display_state_follows_the_running_demo():
+    with TestClient(main.app) as client:
+        client.post("/demo/stop")
+        assert client.get("/warning/display-state").json()["state"] == "unavailable"
+        client.post("/demo/start", json={"scenario_id": "V02", "moto_kmh": 110, "loop": False})
+        seen = set()
+        deadline = time.time() + 4
+        while time.time() < deadline:
+            seen.add(client.get("/warning/display-state").json()["state"])
+            time.sleep(0.1)
+        client.post("/demo/stop")
+        assert "warning" in seen
+        assert client.get("/warning/display-state").json()["state"] == "unavailable"

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 
 export type BackendHealth = 'checking' | 'online' | 'unavailable'
 
-const API_BASE = import.meta.env.DEV ? 'http://localhost:8000' : ''
+const API_BASE = import.meta.env.DEV ? `${window.location.protocol}//${window.location.hostname}:8000` : ''
 const DEFAULT_POLL_MS = 5000
 const PROBE_TIMEOUT_MS = 2500
 
