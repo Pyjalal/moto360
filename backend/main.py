@@ -51,6 +51,7 @@ from incident import (
     list_incidents,
     record_action,
 )
+from intervention import InterventionInput, compare_intervention
 from prediction import Predictor, TrackSnapshot, TransparentPredictor
 from readiness import ReadinessInput, assess_camera
 from scenario_lab import (
@@ -767,23 +768,33 @@ def scene_record(req: SceneRecordInput):
     return append_event(EventInput(event_type="scenario_recording", payload={"scene": scene.model_dump(mode="json")}))
 
 
+def _resolve_scene(scenario_id: str | None, event_id: str | None) -> Scene:
+    if bool(scenario_id) == bool(event_id):
+        raise HTTPException(status_code=422, detail="Select one simulation or stored event.")
+    if scenario_id:
+        return simulated_scene(scenario_id)
+    with closing(connect()) as db:
+        row = db.execute("SELECT * FROM events WHERE event_id = ?", (event_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Stored event not found.")
+    payload = serialize(row)["payload"]
+    if "scene" not in payload:
+        raise ValueError("This event has no replayable calibrated track evidence.")
+    return Scene.model_validate(payload["scene"])
+
+
 @app.post("/scenario-lab/evaluate")
 def scene_evaluate(req: SceneSelection):
-    if bool(req.scenario_id) == bool(req.event_id):
-        raise HTTPException(status_code=422, detail="Select one simulation or stored event.")
     try:
-        if req.scenario_id:
-            scene = simulated_scene(req.scenario_id)
-        else:
-            with closing(connect()) as db:
-                row = db.execute("SELECT * FROM events WHERE event_id = ?", (req.event_id,)).fetchone()
-            if row is None:
-                raise HTTPException(status_code=404, detail="Stored event not found.")
-            payload = serialize(row)["payload"]
-            if "scene" not in payload:
-                raise ValueError("This event has no replayable calibrated track evidence.")
-            scene = Scene.model_validate(payload["scene"])
-        return evaluate_scene(scene, req, TransparentPredictor())
+        return evaluate_scene(_resolve_scene(req.scenario_id, req.event_id), req, TransparentPredictor())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/intervention-lab/compare")
+def intervention_compare(req: InterventionInput):
+    try:
+        return compare_intervention(_resolve_scene(req.scenario_id, req.event_id), req)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

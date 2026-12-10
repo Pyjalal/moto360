@@ -31,7 +31,7 @@ const WIDTH = 840
 const HEIGHT = 380
 const PAD = 30
 
-export function ScenarioMap({ scene, index }: { scene: SceneResult; index: number }) {
+export function ScenarioMap({ scene, reference, index }: { scene: SceneResult; reference?: SceneResult; index: number }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const frame = scene.frames[index]
   useEffect(() => {
@@ -51,10 +51,14 @@ export function ScenarioMap({ scene, index }: { scene: SceneResult; index: numbe
         }
       }
     })
-    const minX = Math.min(0, ...points.map(([x]) => x))
-    const maxX = Math.max(1, ...points.map(([x]) => x))
-    const minY = Math.min(0, ...points.map(([, y]) => y))
-    const maxY = Math.max(1, ...points.map(([, y]) => y))
+    reference?.frames.forEach((sample) => sample.tracks.forEach((track) => points.push(track.position_metres)))
+    let minX = 0, maxX = 1, minY = 0, maxY = 1
+    for (const [x, y] of points) {
+      minX = Math.min(minX, x)
+      maxX = Math.max(maxX, x)
+      minY = Math.min(minY, y)
+      maxY = Math.max(maxY, y)
+    }
     const scale = Math.min((WIDTH - 2 * PAD) / (maxX - minX), (HEIGHT - 2 * PAD) / (maxY - minY))
     const project = ([x, y]: Point): Point => [
       WIDTH / 2 + (x - (minX + maxX) / 2) * scale,
@@ -96,7 +100,7 @@ export function ScenarioMap({ scene, index }: { scene: SceneResult; index: numbe
       ctx.font = '14px system-ui'
       ctx.fillText(`#${track.track_id}`, u + 10, v - 8)
     }
-  }, [frame, index, scene])
+  }, [frame, index, scene, reference])
 
   return (
     <figure className="scene-map">

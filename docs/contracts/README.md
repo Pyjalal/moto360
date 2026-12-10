@@ -23,3 +23,9 @@ An observation contains `camera_id`, `observed_at` (UTC ISO 8601), `track_id` (i
 `scenario_recording` stores a calibrated scene in `payload.scene`. The scene includes `title`, `synthetic` (true for the built-in physics examples), metre polygons `lanes`, `turning_zone` and `conflict_zone`, and up to 600 chronological `frames`. A frame has an `epoch` in seconds, `frame_fresh` and `tracks`. Each track has `track_id`, `cls`, `position_metres`, `velocity_metres_s`, `observed_at` in epoch seconds, and `confidence`. Camera recording provenance remains unverified. Events without calibrated track evidence cannot be reconstructed.
 
 `POST /scenario-lab/evaluate` resolves one scenario ID or stored event ID. It uses the frame clock for the same transparent prediction engine used on live inputs. Lab warning timing is a modeled offset. Lab evaluation does not publish warnings, calculate delivery metrics or create acknowledgements.
+
+## Intervention comparison (#12, #14)
+
+`POST /intervention-lab/compare` accepts one scenario ID or stored event ID, an intervention, and the driver or site assumptions. The response contains synchronized original and alternative frames, the applied action and assumptions, conflict-zone overlap episodes, warning lead to the first overlap, and turning-vehicle delay at conflict-zone entry. Missing comparable events produce unavailable metrics. Layout changes require a feasible upstream hold point. A protected phase also requires an explicitly identified signalised design.
+
+The alternative retains the original starting state and uses the observed path for modeled braking, holding and restart. This endpoint does not issue warnings or modify the source event. Exported simulations require engineer review and do not establish real-world safety.
