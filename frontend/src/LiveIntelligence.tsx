@@ -306,7 +306,7 @@ export function LiveIntelligence() {
         </p>
       )}
 
-      <section className={`decision decision-${decisionTone}`} aria-label="Decision state" id="live-decision">
+      {status.playback !== 'paused' && <section className={`decision decision-${decisionTone}`} aria-label="Decision state" id="live-decision">
         <div className="decision-main">
           <p className="decision-eyebrow">Decision</p>
           <p className="decision-state" aria-live="polite">{stateLabel(decision.state)}</p>
@@ -327,13 +327,10 @@ export function LiveIntelligence() {
           {Array.isArray(decision.inputs.conflict_location_m) && <div><dt>Conflict location</dt><dd>{decision.inputs.conflict_location_m.join(', ')} m</dd></div>}
           <div><dt>Warning</dt><dd>{decision.inputs.warning_event_id ? 'Issued' : 'No current delivery evidence'}</dd></div>
         </dl>
-        <p className="decision-footnote">
-          Dashboard view only. Caution and conflict both show the same amber AWAS MOTOSIKAL on the roadside display. Neither is permission to turn.
-        </p>
-      </section>
+      </section>}
 
       <div className="live-grid">
-        <section className="panel feed-panel" aria-label="Live camera feed">
+        <section className="panel feed-panel" aria-label="Live camera feed" id="live-camera-feed">
           <div className="panel-header">
             <h2>Camera feed</h2>
             {fresh && status.playback && <span className="state-chip">{status.playback.toUpperCase()}</span>}
