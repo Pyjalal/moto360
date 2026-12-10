@@ -11,3 +11,4 @@ frontend/dist/
 data/*.mp4
 data/*.avi
 data/*.mov
+data/.uploading

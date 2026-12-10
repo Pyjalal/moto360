@@ -124,7 +124,7 @@ export function JunctionStudio() {
   const requestFrame = useCallback(() => {
     window.clearTimeout(frameTimerRef.current)
     setFrameState('loading')
-    setFrameUrl(`${API_BASE}/vision/stream?t=${Date.now()}`)
+    setFrameUrl(`${API_BASE}/vision/frame?t=${Date.now()}`)
     frameTimerRef.current = window.setTimeout(() => setFrameState('unavailable'), FRAME_TIMEOUT_MS)
   }, [])
 
