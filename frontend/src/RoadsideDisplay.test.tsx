@@ -62,7 +62,7 @@ test('shows AWAS MOTOSIKAL when warning is active', async () => {
   // ACK should have been sent.
   await waitFor(() => {
     expect(fetchMock).toHaveBeenCalledWith(
-      'http://localhost:8000/warning/ack',
+      '/api/warning/ack',
       expect.objectContaining({ method: 'POST' }),
     )
   })

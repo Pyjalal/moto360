@@ -25,7 +25,7 @@ const SAMPLE_INCIDENT = {
 
 function mockFetchImpl(responses: Record<string, unknown>) {
   const fn = vi.fn(async (url: string) => {
-    const path = url.replace('http://localhost:8000', '')
+    const path = url.replace(/^\/api/, '')
     for (const [key, val] of Object.entries(responses)) {
       if (path === key || path.startsWith(key + '?')) {
         return { ok: true, json: async () => val }

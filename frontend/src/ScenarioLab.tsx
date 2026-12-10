@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { API_BASE, describeError } from './api'
+import { API_BASE, apiError, describeError } from './api'
 import { PageHeader } from './PageHeader'
 import { ScenarioMap } from './ScenarioMap'
 import type { SceneResult } from './ScenarioMap'
@@ -14,10 +14,7 @@ const defaults = { trackId: '', speed: '1', distance: '0', vehicle: '', delay: '
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, options)
-  if (!response.ok) {
-    const data = await response.json().catch(() => null)
-    throw new Error(typeof data?.detail === 'string' ? data.detail : `Request failed (HTTP ${response.status})`)
-  }
+  if (!response.ok) throw await apiError(response, 'Scenario Lab')
   return response.json()
 }
 
@@ -36,6 +33,7 @@ export function ScenarioLab() {
   const [cameraIndex, setCameraIndex] = useState('')
   const [catalog, setCatalog] = useState<'loading' | 'ready' | 'unavailable'>('loading')
   const [catalogAttempt, setCatalogAttempt] = useState(0)
+  const [catalogError, setCatalogError] = useState('')
   const [source, setSource] = useState<Source | null>(null)
   const [eventId, setEventId] = useState('')
   const [options, setOptions] = useState(defaults)
@@ -61,7 +59,12 @@ export function ScenarioLab() {
       setStored(history)
       setCameras(cameras)
       setCatalog('ready')
-    }).catch(() => { if (!signal.aborted) setCatalog('unavailable') })
+    }).catch((err) => {
+      if (!signal.aborted) {
+        setCatalogError(describeError(err, 'Scenario sources could not be loaded.'))
+        setCatalog('unavailable')
+      }
+    })
     return () => control.abort()
   }, [catalogAttempt])
 
@@ -135,7 +138,7 @@ export function ScenarioLab() {
         <h2 id="scenario-sources">Scenario Lab</h2>
         <p className="calib-hint">Replay calculations stay in the lab. They never deliver roadside warnings.</p>
         {catalog === 'loading' && <StatePanel kind="loading" title="Loading scenario sources…" compact />}
-        {catalog === 'unavailable' && <StatePanel kind="unavailable" description="Scenario sources could not be loaded." compact
+        {catalog === 'unavailable' && <StatePanel kind="unavailable" description={catalogError} compact
           action={<button className="btn" onClick={() => { setCatalog('loading'); setCatalogAttempt((n) => n + 1) }}>Retry sources</button>} />}
         {catalog === 'ready' && (
           <>

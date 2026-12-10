@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { PageHeader } from './PageHeader'
 import { StatePanel } from './StatePanel'
-import { describeError } from './api'
+import { API_BASE, describeError } from './api'
 import { CameraReadiness } from './CameraReadiness'
 import type { Coverage, CoveragePoint } from './CameraReadiness'
 
@@ -29,7 +29,6 @@ interface JunctionConfig {
   conflict_zone: Zone | null
 }
 
-const API_BASE = import.meta.env.DEV ? `${window.location.protocol}//${window.location.hostname}:8000` : ''
 const FRAME_TIMEOUT_MS = 8000
 const EMPTY_CONFIG: JunctionConfig = {
   junction_id: 'MY-001',

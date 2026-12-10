@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { PageHeader } from './PageHeader'
 import { StatePanel } from './StatePanel'
+import { API_BASE } from './api'
 
 interface ConnectivityStatus {
   mode: string
@@ -27,7 +28,6 @@ interface Measurement {
   failure_reason: string | null
 }
 
-const API_BASE = import.meta.env.DEV ? `${window.location.protocol}//${window.location.hostname}:8000` : ''
 const POLL_INTERVAL_MS = 2000
 const NO_VALUE = '—'
 

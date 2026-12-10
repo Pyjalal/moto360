@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { API_BASE, describeError } from './api'
+import { API_BASE, apiError, describeError } from './api'
 import { PageHeader } from './PageHeader'
 import { StatePanel } from './StatePanel'
 
@@ -71,7 +71,7 @@ export function PerformanceLab() {
   useEffect(() => {
     const control = new AbortController()
     fetch(endpoint, { signal: control.signal }).then(async (response) => {
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      if (!response.ok) throw await apiError(response, 'Performance Lab')
       const data: Report = await response.json()
       if (!control.signal.aborted) setReport(data)
     }).catch((err) => {

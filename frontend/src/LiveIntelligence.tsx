@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { PageHeader } from './PageHeader'
 import { StatePanel } from './StatePanel'
-import { describeError } from './api'
+import { API_BASE, apiWebSocket, describeError } from './api'
 
 interface VisionStatus {
   state: string
@@ -45,7 +45,6 @@ const IDLE_PREDICTION: Prediction = {
 const NO_DECISION: Prediction = { state: 'unavailable', reasons: ['No decision received from the backend'], inputs: {} }
 const NO_PIPELINE_REASON = 'No pipeline status received from the backend'
 
-const API_BASE = import.meta.env.DEV ? `${window.location.protocol}//${window.location.hostname}:8000` : ''
 const STATUS_POLL_MS = 500
 const CONNECT_TIMEOUT_MS = 5000
 const RECONNECT_DELAY_MS = 2000
@@ -81,7 +80,7 @@ export function LiveIntelligence() {
     let disposed = false
     let reconnectTimer: number | undefined
     let openTimer: number | undefined
-    const wsUrl = import.meta.env.DEV ? `ws://${window.location.hostname}:8000/ws` : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`
+    const wsUrl = apiWebSocket('/ws')
 
     const connect = () => {
       if (disposed) return
