@@ -124,3 +124,17 @@ test('reports a failed start as a visible error', async () => {
     expect(screen.getByRole('alert').textContent).toContain('Backend unreachable')
   })
 })
+
+test('continues showing fresh frames when a relevant track is lost', async () => {
+  render(<LiveIntelligence />)
+  const ws = MockWebSocket.instances[0]
+  act(() => {
+    ws.onopen?.()
+    ws.onmessage?.({ data: JSON.stringify({
+      type: 'vision', status: { ...RUNNING_STATUS, state: 'unavailable', lost_tracks: 1, reasons: ['Track lost'] },
+      prediction: { state: 'unavailable', reasons: ['Track lost'], inputs: {} },
+    }) })
+  })
+  expect(screen.getByAltText('Live camera feed with detection overlays')).toBeTruthy()
+  expect(screen.queryByText('Initialising pipeline…')).toBeNull()
+})
