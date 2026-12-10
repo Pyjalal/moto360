@@ -131,7 +131,7 @@ export function ScenarioLab() {
   return (
     <>
       <PageHeader code="Workspace 03 · M04" title="Safety Lab" description="Replay junction evidence and test changes against the prediction engine." />
-      <section className="panel calib-controls" aria-labelledby="scenario-sources">
+      <section className="panel calib-controls" aria-labelledby="scenario-sources" id="scenario-source-controls">
         <h2 id="scenario-sources">Scenario Lab</h2>
         <p className="calib-hint">Replay calculations stay in the lab. They never deliver roadside warnings.</p>
         {catalog === 'loading' && <StatePanel kind="loading" title="Loading scenario sources…" compact />}
@@ -147,7 +147,7 @@ export function ScenarioLab() {
               <button className="btn" disabled={!exampleId || recording} onClick={() => void record({ scenario_id: exampleId })}>Save scenario</button>
             </div>
             <div className="calib-row">
-              <label>Stored event<select value={stored.some((event) => event.event_id === selectedEvent) ? selectedEvent : ''} onChange={(event) => load(event.target.value ? { event_id: event.target.value } : null)}>
+              <label>Stored event<select id="stored-scene" value={stored.some((event) => event.event_id === selectedEvent) ? selectedEvent : ''} onChange={(event) => load(event.target.value ? { event_id: event.target.value } : null)}>
                 <option value="">{stored.length ? 'Choose a recent event' : 'No events recorded'}</option>
                 {stored.map((event) => <option key={event.event_id} value={event.event_id}>#{event.sequence} · {event.event_type} · {new Date(event.recorded_at).toLocaleString()}</option>)}
               </select></label>

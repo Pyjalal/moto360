@@ -133,6 +133,21 @@ def test_vision_status_when_idle():
         assert data["running"] is False
 
 
+def test_display_state_fails_visible_with_an_unexpired_warning_after_camera_stops(monkeypatch):
+    with TestClient(main.app) as client:
+        event = warning.deliver_warning("MY-001", "CAM 01", "caution", ["Controlled warning test"])
+        set_status = {"running": True, "frame_fresh": True, "camera_id": "CAM 01", "state": "monitor"}
+        monkeypatch.setattr(main.session, "status", lambda: set_status)
+        display = client.get("/warning/display-state").json()
+        assert display["state"] == "warning"
+        assert display["warning"]["event_id"] == event["event_id"]
+        set_status.update(running=False, frame_fresh=False, state="unavailable")
+        assert client.get("/warning/display-state").json() == {"state": "unavailable", "warning": None}
+        assert client.get("/warning/current").json()["event_id"] == event["event_id"]
+        set_status.update(running=True, frame_fresh=True, state="monitor", started_at="2100-01-01T00:00:00+00:00")
+        assert client.get("/warning/display-state").json() == {"state": "blank", "warning": None}
+
+
 def test_readiness_requires_camera_evidence_and_estimates_lead_from_budget(monkeypatch):
     with TestClient(main.app) as client:
         config = {

@@ -11,9 +11,14 @@ const mockWakeLock = {
 vi.stubGlobal('navigator', { ...navigator, wakeLock: mockWakeLock })
 
 function mockFetch(response: { ok: boolean; json: () => Promise<unknown> } | null) {
-  const fn = vi.fn(async () => {
+  const fn = vi.fn(async (url: string, _init?: RequestInit) => {
+    void _init
     if (response === null) throw new Error('Network error')
-    return response
+    if (url.endsWith('/warning/ack')) return response
+    return { ...response, json: async () => {
+      const warning = await response.json()
+      return { state: warning ? 'warning' : 'blank', warning }
+    } }
   })
   vi.stubGlobal('fetch', fn)
   return fn
@@ -23,7 +28,7 @@ const SAMPLE_WARNING = {
   event_id: 'abc-123',
   sequence: 1,
   created_at: '2026-01-01T00:00:00+00:00',
-  expires_at: '2026-01-01T00:00:10+00:00',
+  expires_at: new Date(Date.now() + 60_000).toISOString(),
   junction_id: 'MY-001',
   camera_id: 'CAM 01',
   state: 'caution',
@@ -61,6 +66,8 @@ test('shows AWAS MOTOSIKAL when warning is active', async () => {
       expect.objectContaining({ method: 'POST' }),
     )
   })
+  const ack = fetchMock.mock.calls.find(([url]) => url.endsWith('/warning/ack'))
+  expect(Date.parse(JSON.parse(String(ack?.[1]?.body)).rendered_at)).toBeGreaterThan(Date.parse(SAMPLE_WARNING.created_at))
 })
 
 test('same amber for conflict state', async () => {

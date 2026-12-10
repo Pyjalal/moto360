@@ -1572,3 +1572,56 @@ label {
   padding-top: 1rem;
   border-top: 1px solid var(--color-border);
 }
+
+.judge-challenge {
+  margin-bottom: 0.75rem;
+}
+
+.judge-challenge-open {
+  position: sticky;
+  top: 0.5rem;
+  z-index: 4;
+  padding: 1rem;
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-accent);
+  border-radius: 0.5rem;
+  background: var(--color-bg);
+}
+
+.judge-challenge-open > p {
+  margin-block: 0.65rem;
+}
+
+.judge-header,
+.judge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.judge-header {
+  justify-content: space-between;
+}
+
+.judge-evidence {
+  margin-block: 0.5rem;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.judge-target {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 4px;
+}
+
+.roadside-open {
+  margin-bottom: 1rem;
+}
+
+@media (max-width: 700px) {
+  .judge-challenge-open {
+    position: relative;
+    top: auto;
+  }
+}

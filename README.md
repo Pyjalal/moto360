@@ -82,6 +82,10 @@ Install Python 3.12 and Node.js 22.12 or newer (22, 24, or 26+). From the reposi
 - Backend: `python -m uvicorn main:app --app-dir backend --reload`
 - Frontend: `npm --prefix frontend run dev`
 
-Open the URL printed by Vite. The scaffold shows unavailable workspace states; camera processing, prediction and warning delivery are not implemented. The backend exposes `/health`, `/events` and `/ws`; the WebSocket currently sends an unavailable status, not live events. The event store uses `moto360.sqlite3` in the working directory, or the `MOTO360_DB` environment variable for another path. This local development API has no authentication and must not be exposed to untrusted networks. Shared message definitions and limitations are in [docs/contracts](docs/contracts/README.md).
+Open the URL printed by Vite. Use **Sites** to save a calibrated junction and assess camera coverage. In **Live Intelligence**, enter the same camera ID and an authorised MP4 path or RTSP source. **Connectivity** links to the roadside display. Recorded warnings can be followed up in **Operator Workflow** at `/operator-workflow`.
+
+**Safety Lab** replays saved calibrated tracks or controlled examples and compares modeled interventions. Those calculations do not dispatch operational warnings. **Insights** compares the three predictors on the frozen controlled holdout and exports the underlying evidence. Select **Start judge challenge** to navigate the nine steps using the live workspace controls. The Break step uses the actual vision Stop control and roadside unavailable state.
+
+The event store uses `moto360.sqlite3` in the working directory, or the `MOTO360_DB` environment variable for another path. This local development API has no authentication and must not be exposed to untrusted networks. Shared message definitions and limitations are in [docs/contracts](docs/contracts/README.md).
 
 Run backend checks from `backend/` with `ruff check .` and `python -m pytest`; run frontend checks with `npm --prefix frontend run lint`, `npm --prefix frontend test`, and `npm --prefix frontend run build`.

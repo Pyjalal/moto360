@@ -112,17 +112,12 @@ Each P0 issue is closed and merged. Below is an honest assessment of which accep
 - Maintain the README safety rules: one amber caution, no turn permission, visible unavailable states, immediate caution, expiry and stale-message rejection. Do not infer clearance from missing data or present synthetic footage as quantitative ground truth.
 - For the next task, inspect the current board and dependency state rather than assuming availability from this handoff. Do not claim an issue owned by another agent.
 
-## P1 issues (next eligible)
+## Readiness, labs and guided challenge
 
-All P1 issues are `status: available` and unassigned. Dependency status:
+- **#10, Sites.** Use the saved camera calibration to mark the observable approach. The report states coverage, time, visibility, track continuity, freshness and estimated lead. The lead estimate uses an explicitly assumed delivery budget.
+- **#11, Safety Lab.** Open a controlled scenario or a stored recording with calibrated track evidence. Replay and adjust the scene. The lab calls the transparent predictor with the recorded frame clock.
+- **#12, Safety Lab.** Model driver response, an upstream hold line, or a feasible protected signal phase. The comparison shares one timeline and reports sampled overlap, turn delay and warning lead. Export requires engineer review. The alternative does not modify the source event or issue warnings.
+- **#13, Insights.** Compare three predictors on the fixed 30-case holdout in `data/performance-heldout-v1.csv`. The adjacent compressed archive contains raw frame evidence. Controlled delivery and recorded connectivity are reported separately.
+- **#14, Guided Judge Challenge.** Start the tour from the workspace header area. The overlay follows existing controls across routes and keeps progress locally in the browser. Open the display separately for Warn and use the existing vision Stop control for Break. Replay links to `/operator-workflow`; `/incidents` remains the incident API. The display and guide read the same backend state, and the display records an ACK after a rendered warning.
 
-| # | Title | Depends on | Eligible? |
-|---|---|---|---|
-| 10 | M03 Camera readiness report | #3 ✅, #4 ✅ | ✅ Yes |
-| 11 | M04 Scenario Lab: replay and interactive junction | #5 ✅, #9 ✅ | ✅ Yes |
-| 12 | M06 Intervention Lab: counterfactuals | #11 (P1) | ❌ Blocked |
-| 13 | M05 Performance Lab: A/B/C baseline comparison | #5 ✅, #7 ✅, #9 ✅ | ✅ Yes |
-| 14 | Guided judge challenge overlay | #5 ✅, #6 ✅, #7 ✅, #8 ✅ (later: #11, #12, #13) | ✅ Partially (steps 1–7; steps 8–9 need #11/#12/#13) |
-| 15 | Pitch, demo script and claims check | none to start; final numbers need #13 | ✅ Yes (draft); final numbers need #13 |
-
-**Recommended next P1 issue: #10 (M03 Camera readiness report).** It builds directly on the vision pipeline (#3) and calibration (#4) which are fully implemented and tested. It is a self-contained assessment module with no dependency on unimplemented features. Issue #11 (Scenario Lab) is also eligible and would be a strong second choice as it builds on the simulation (#9) and prediction (#5).
+Browser integration uses a synthetic blank clip to exercise the actual capture and prediction process, plus a controlled warning issued through the API to exercise rendering, ACK and fail-visible behavior. This does not provide evidence of field detection accuracy, real driver response or cellular delivery.
